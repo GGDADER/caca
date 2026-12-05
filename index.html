@@ -405,6 +405,7 @@ body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.27：帳單可依銀行名稱或代碼篩選所選期別，切換期別時保留銀行關鍵字。
    v3.26：健身房、好市多、雲服務&AI 自動分類；補辨識醫院縮寫，車輛維護&升級沿用原分類代碼。
    v3.25：分析可展開分類、銀行、刷卡金額及費用明細；帳單可搜分類，也可只改一筆交易的分類。
    v3.24：總覽列出全部本期待繳帳單，與帳單頁的待繳合計用同一套判斷。
@@ -429,7 +430,7 @@ body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.26';
+var APP_VER = 'v3.27';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -1960,7 +1961,7 @@ function txRow(t){
 }
 
 /* ============ 視圖：帳單 ============ */
-var BILLV = {per:'', q:'', open:{}};   /* 帳單頁：per＝期別（空＝本期；'2026-09'＝那個月結帳的那期）、q＝搜尋、open＝展開明細的銀行 */
+var BILLV = {per:'', q:'', searchTx:false, open:{}};   /* 帳單頁：per 空白為本期，searchTx 表示改搜同一關鍵字的消費明細 */
 function perRef(per){ return per ? cycRef(per) : null; }
 /* 有資料的帳單期（帳單金額、帳單明細、繳款紀錄），新的在前，只到這個月 */
 function billMonths(){
@@ -1983,6 +1984,27 @@ function billMonths(){
 function perLabel(m){
   return m.slice(0,4)===String(today().getFullYear()) ? (+m.slice(5,7))+'月' : m.replace('-','/');
 }
+function billBankKey(s){
+  return normMer(s).replace(/\s/g,'').replace(/臺/g,'台').replace(/滙/g,'匯')
+    .replace(/(?:商業)?銀行$/,'').replace(/\(台灣\)$/,'');
+}
+/* 只比對銀行名稱、常用簡稱和三碼機構代號，卡名或商店名稱仍走原本的消費搜尋。 */
+function billBankCodes(query){
+  var q=billBankKey(query), match=/^(\d{3})(.*)$/.exec(q), name=match ? match[2] : q;
+  var exact=[], partial=[], i, code, bank;
+  var aliases={'006':['合庫'], '007':['一銀'], '008':['華銀'], '009':['彰銀'], '081':['HSBC'],
+               '805':['遠銀'], '810':['DBS'], '822':['中信','CTBC']};
+  if(q.length<2) return exact;
+  for(i=0;i<BANKS.length;i++){
+    code=BANKS[i][0];
+    if(match && match[1]!==code) continue;
+    bank=billBankKey(BANKS[i][1]);
+    if(!name || bank===name || (aliases[code]||[]).indexOf(name)>=0) exact.push(code);
+    else if(/[\u3400-\u9fff]/.test(name) && bank.indexOf(name)>=0) partial.push(code);
+  }
+  if(match && !name && !exact.length && creditCards().some(function(c){ return normCode(c.code)===q; })) exact.push(q);
+  return exact.length ? exact : partial;
+}
 function vBills(){
   if(!S.cards.length) return emptyState();
   var ms=billMonths(), i, h;
@@ -1997,24 +2019,40 @@ function vBills(){
     for(i=12;i<ms.length;i++) h += '<option value="'+ms[i]+'"'+(BILLV.per===ms[i]?' selected':'')+'>'+ms[i].replace('-','/')+'</option>';
     h += '</select>';
   }
-  h += '<input id="b_q" class="fq" style="margin-top:10px" placeholder="搜尋商店、分類、卡片或銀行" value="'
+  h += '<input id="b_q" class="fq" style="margin-top:10px" placeholder="搜尋銀行、商店、分類或卡片" aria-label="搜尋銀行、商店、分類或卡片" value="'
     + esc(BILLV.q||'')+'" oninput="setBillQ(this.value)" autocomplete="off">'
     + '<div class="mut2">'+(BILLV.per ? cycLabel(BILLV.per)+' 期＝在這個月結帳的那一期。點銀行展開明細。'
                                       : '本期＝各家最近一期帳單。點銀行展開明細；選月份看以前的帳單。')+'</div></section>';
   return h + '<div id="bBody">'+billBodyHTML()+'</div>';
 }
-function setBillPer(m){ BILLV.per=m||''; BILLV.q=''; BILLV.open={}; render(); }
+function setBillPer(m){
+  BILLV.per=m||'';
+  if(BILLV.searchTx || !billBankCodes(BILLV.q).length) BILLV.q='';
+  BILLV.searchTx=false; BILLV.open={}; render();
+}
 /* 搜尋與展開明細只重畫下面那塊，不動輸入框（注音打到一半才不會被打斷） */
-function setBillQ(v){ BILLV.q=v; var b=$('bBody'); if(b) b.innerHTML=billBodyHTML(); else render(); }
+function refreshBillBody(){ var b=$('bBody'); if(b) b.innerHTML=billBodyHTML(); else render(); }
+function setBillQ(v){ BILLV.q=v; BILLV.searchTx=false; refreshBillBody(); }
+function toggleBillSearchMode(){
+  BILLV.searchTx=!BILLV.searchTx;
+  refreshBillBody();
+  if($('bMode')) $('bMode').focus();
+}
+function billSearchSwitch(label){
+  return '<div style="margin-bottom:10px"><button type="button" id="bMode" class="chip" onclick="toggleBillSearchMode()">'+label+'</button></div>';
+}
 function toggleBillOpen(k){
   BILLV.open[k]=!BILLV.open[k];
-  var b=$('bBody'); if(b) b.innerHTML=billBodyHTML(); else render();
+  refreshBillBody();
 }
 function billBodyHTML(){
-  if(String(BILLV.q||'').replace(/\s/g,'')) return billSearchHTML();
-  var per=BILLV.per, all=billGroups(perRef(per)), list=[], quiet=0, quietNames=[], notYet=0, B={}, i, h;
+  var q=normMer(BILLV.q), codes=billBankCodes(q);
+  if(q && (BILLV.searchTx || !codes.length))
+    return (codes.length ? billSearchSwitch('改找銀行帳單') : '') + billSearchHTML();
+  var per=BILLV.per, all=billGroups(perRef(per)), list=[], quiet=0, quietNames=[], notYet=0, B={}, i;
   var td=today(), MS=per ? {} : missMap(), missN=0;
   for(i=0;i<all.length;i++){
+    if(codes.length && codes.indexOf(all[i].code)<0) continue;
     /* 本期帳單該來沒來：一定列出來（金額是推估的 0 也不收起來） */
     if(MS[all[i].key]){ missN++; list.push(all[i]); continue; }
     /* 看當月時，結帳日還沒到的那家，這一期還沒出帳單 —— 不是 0 元，也不要把它算進來 */
@@ -2023,6 +2061,17 @@ function billBodyHTML(){
        帳單真的出來、金額是 0 的要留著，那是用來確認「帳單收到了、這期不用繳」。 */
     if(!all[i].amt && !all[i].hasOvr && !all[i].paid){ quiet++; quietNames.push(all[i].label); continue; }
     list.push(all[i]);
+  }
+  var grid='';
+  if(list.length){
+    grid = '<div class="bgrid">';
+    for(i=0;i<list.length;i++) grid += billCard(list[i], false);
+    grid += '</div>';
+  }
+  if(codes.length){
+    var period=per ? cycLabel(per)+' 期' : '本期';
+    return sec('銀行帳單<span class="ct">'+period+'</span>', billSearchSwitch('改搜消費明細')
+      + (grid || '<div class="card mut">'+period+'沒有符合「'+esc(BILLV.q)+'」的帳單。可切換月份查看其他期別。</div>'));
   }
   if(!list.length){
     B.list = sec('', '<div class="empty"><p>'+(per ? cycLabel(per)+' 期沒有任何帳單。' : '這期還沒有任何帳單。')+'<br>'
@@ -2051,9 +2100,7 @@ function billBodyHTML(){
         +  (autoN?' · 其中 '+autoN+' 家自動扣款':'')+'</span>'
         +  '<span>'+(unpaid ? '還沒繳 NT$'+money(unpaid) : '都處理完了')+'</span></div></div>');
     }
-    h = '<div class="bgrid">';
-    for(i=0;i<list.length;i++) h += billCard(list[i], false);
-    B.list = sec('各行帳單<span class="ct">'+list.length+' 家</span>', h + '</div>'
+    B.list = sec('各行帳單<span class="ct">'+list.length+' 家</span>', grid
       + (quiet ? '<div class="mut2" style="margin-top:8px">另有 '+quiet
          +' 家這期沒有帳單也沒有消費，已收起來：'+esc(quietNames.join('、'))+'</div>' : '')
       + (notYet ? '<div class="mut2" style="margin-top:8px">另有 '+notYet+' 家這個月還沒結帳，帳單出來後才會列在這裡。</div>' : ''));
