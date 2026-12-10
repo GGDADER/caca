@@ -405,6 +405,7 @@ body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.28：電腦上「匯出備份」直接存到下載資料夾；手機分享失敗時也改成直接下載。
    v3.27：帳單可依銀行名稱或代碼篩選所選期別，切換期別時保留銀行關鍵字。
    v3.26：健身房、好市多、雲服務&AI 自動分類；補辨識醫院縮寫，車輛維護&升級沿用原分類代碼。
    v3.25：分析可展開分類、銀行、刷卡金額及費用明細；帳單可搜分類，也可只改一筆交易的分類。
@@ -430,7 +431,7 @@ body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.27';
+var APP_VER = 'v3.28';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -3916,13 +3917,21 @@ function exportJSON(){
   for(k in S){ if(S.hasOwnProperty(k) && k !== 'sync') o[k] = S[k]; }    /* 同步基準不用備份 */
   var blob = new Blob([JSON.stringify(o, null, 1)], {type:'application/json'});
   var fname = 'carddesk-'+ds(today())+'.json';
-  if(navigator.canShare && navigator.share){
+  /* 只有手機用分享：Windows 的分享視窗沒有「存檔」，以前按了只跳提示、檔案沒存到（v3.28） */
+  var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  if(touch && navigator.canShare && navigator.share){
     try{
       var f=new File([blob], fname, {type:'application/json'});
-      if(navigator.canShare({files:[f]})){ navigator.share({files:[f]}); toast('選一個地方存起來'); return; }
+      if(navigator.canShare({files:[f]})){
+        navigator.share({files:[f]}).then(function(){ toast('已匯出'); }, function(e){
+          if(e && e.name === 'AbortError') return;          /* 自己按取消 */
+          dl(blob, fname); toast('分享失敗，已改存到下載資料夾');
+        });
+        toast('選一個地方存起來'); return;
+      }
     }catch(e){}
   }
-  dl(blob, fname); toast('已匯出');
+  dl(blob, fname); toast('已匯出到下載資料夾：'+fname);
 }
 function importSheet(){
   openSheet('<h3>匯入備份</h3><div class="mut2">貼上備份檔的 JSON 內容。會整份覆蓋目前資料。</div>'
