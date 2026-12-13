@@ -535,6 +535,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.30：總覽的待繳帳單標出合計；0 元繳款紀錄同步後自動整理（帳單還沒匯入的先不動，進來後再整理；繳款日過了 45 天、沒帳單也沒消費的期別直接刪）。
    v3.29：外觀精修（表面層次、主要數字、選單選中標示、按鈕與輸入框回饋），功能不變。
    v3.28：電腦上「匯出備份」直接存到下載資料夾；手機分享失敗時也改成直接下載。
    v3.27：帳單可依銀行名稱或代碼篩選所選期別，切換期別時保留銀行關鍵字。
@@ -562,7 +563,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.29';
+var APP_VER = 'v3.30';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -1755,7 +1756,8 @@ function vOverview(){
   }
 
   /* 待繳帳單 */
-  var ups = upcoming();
+  var ups = upcoming(), upSum = 0;
+  for(i=0;i<ups.length;i++) upSum += ups[i].amt;
   if(!ups.length){
     h = '<div class="card mut">目前沒有待繳帳單。</div>';
   }else{
@@ -1763,7 +1765,9 @@ function vOverview(){
     for(i=0;i<ups.length;i++) h += billCard(ups[i], true);
     h += '</div>';
   }
-  B.up = sec('待繳帳單<span class="ct">'+ups.length+' 筆</span>', h);
+  /* 合計跟帳單頁的「本期待繳合計」同一套判斷（upcoming 就是 billUnpaid），兩邊數字會一樣 */
+  B.up = sec('待繳帳單<span class="ct">'+ups.length+' 筆'
+    + (ups.length ? ' · 合計 <b class="num" style="color:var(--brass)">NT$'+money(upSum)+'</b>' : '')+'</span>', h);
 
   /* 本月分類 */
   var cat = monthByCat();
@@ -2266,15 +2270,15 @@ function zeroPays(){
   return o;
 }
 function paysHTML(per){
-  var ps=S.pays.slice(0).sort(function(a,b){ return a.d<b.d?1:-1; }), zs=zeroPays(), out=[], i, h='';
+  var ps=S.pays.slice(0).sort(function(a,b){ return a.d<b.d?1:-1; }), zs=zeroWaiting(), out=[], i, h='';
   for(i=0;i<ps.length;i++){ if(per && !sameCyc(ps[i].cyc, per)) continue; out.push(ps[i]); }
   if(!out.length && !zs.length) return '';
   if(zs.length){
     h += '<div class="card" style="border-color:var(--amber);margin-bottom:10px">'
-      +  '<div style="font-weight:700;color:var(--amber)">有 '+zs.length+' 筆 0 元的繳款紀錄</div>'
-      +  '<div class="mut2" style="margin-top:4px;line-height:1.7">多半是帳單還沒匯入時按了「標記已繳」，金額帶出 0 就存下來了。'
-      +  '它不影響額度，但會把那一期標成已繳。</div>'
-      +  '<button class="btn sm" onclick="zeroSheet()">整理這 '+zs.length+' 筆</button></div>';
+      +  '<div style="font-weight:700;color:var(--amber)">有 '+zs.length+' 筆 0 元的繳款紀錄等帳單進來</div>'
+      +  '<div class="mut2" style="margin-top:4px;line-height:1.7">帳單還沒匯入時按了「標記已繳」，金額帶出 0 就存下來了，'
+      +  '那一期會先算已繳。帳單匯入、同步之後會自動整理（改成帳單金額，或刪掉多的）。</div>'
+      +  '<button class="btn sm ghost" onclick="zeroSheet()">看是哪幾筆</button></div>';
   }
   if(out.length){
     h += '<div class="card txl">';
@@ -2304,7 +2308,12 @@ function zeroPlan(p, claimed){
   for(i=0;i<gs.length;i++) if(gs[i].key===g0.key) g=gs[i];
   if(!g) return {act:'keep', why:'找不到對應的帳單，先不動'};
   /* 帳單還沒匯入：金額只能猜。刪了的話帳單進來後那期會變回「未繳」，改了金額又是猜的，所以先不動 */
-  if(!g.hasOvr) return {act:'keep', why:'那期帳單還沒匯入，先不動'};
+  if(!g.hasOvr){
+    /* 很久以前的期別、推估也是 0（沒有消費）：帳單不會再進來了，這筆 0 元紀錄只是多的。
+       刪掉不影響任何金額；那期推估 0 元本來就不算待繳（v3.30） */
+    if(g.amt <= 0 && g.dd < -45) return {act:'del', why:'那期沒有帳單也沒有消費，繳款日早就過了'};
+    return {act:'keep', why:'那期帳單還沒匯入，先不動'};
+  }
   if(g.amt <= 0) return {act:'del', why:'那期帳單 0 元，不需要繳款紀錄'};
   gk = g.key+'@'+g.cyc;
   /* 那期已經有真的繳款（或同一期另一筆 0 元的已經要改成帳單金額了）：這筆是多的，改了就變成繳兩次 */
@@ -2326,7 +2335,7 @@ function zeroSheet(){
   var plans=zeroPlans(), i, nSet=0, nDel=0;
   var h='<h3>整理 0 元的繳款紀錄</h3>'
     + '<div class="mut2" style="line-height:1.7">帳單有金額、那期還沒有繳款紀錄的，改成那期的帳單金額（當作那期繳清了）；'
-    + '帳單本來就是 0 元的、或那期已經有別筆繳款的，直接刪掉；帳單還沒匯入的先不動。整理完還是可以一筆一筆改或刪。</div>'
+    + '帳單本來就是 0 元的、或那期已經有別筆繳款的，直接刪掉；繳款日過了 45 天、沒帳單也沒消費的期別也刪掉；帳單還沒匯入的先不動。整理完還是可以一筆一筆改或刪。</div>'
     + '<div class="card txl" style="margin-top:12px">';
   for(i=0;i<plans.length;i++){
     var p=plans[i].p, pl=plans[i].pl, c=byId(S.cards,p.cid);
@@ -2341,16 +2350,39 @@ function zeroSheet(){
     +  '<button class="btn ghost sm" onclick="closeSheet()">先不要</button>';
   openSheet(h);
 }
-function fixZeroPays(){
-  var plans=zeroPlans(), keep=[], drop={}, i, nSet=0, nDel=0;
+/* 還不能整理的 0 元紀錄（那期帳單還沒匯入，或找不到對應的帳單） */
+function zeroWaiting(){
+  var plans=zeroPlans(), o=[], i;
+  for(i=0;i<plans.length;i++) if(plans[i].pl.act==='keep') o.push(plans[i].p);
+  return o;
+}
+/* 照 zeroPlans 改或刪；不存檔、不重畫。回傳改了幾筆、刪了幾筆 */
+function applyZeroPlans(){
+  var plans=zeroPlans(), keep=[], drop={}, i, r={set:0, del:0};
   for(i=0;i<plans.length;i++){
     var p=plans[i].p, pl=plans[i].pl;
-    if(pl.act==='set'){ p.a=pl.a; p.n=(p.n ? p.n+' · ' : '')+'金額依帳單補上'; nSet++; }
-    else if(pl.act==='del'){ drop[p.id]=1; nDel++; }
+    if(pl.act==='set'){ p.a=pl.a; p.n=(p.n ? p.n+' · ' : '')+'金額依帳單補上'; r.set++; }
+    else if(pl.act==='del'){ drop[p.id]=1; r.del++; }
   }
-  for(i=0;i<S.pays.length;i++){ if(drop[S.pays[i].id]) tomb(S.pays[i].id); else keep.push(S.pays[i]); }
-  S.pays=keep; save(); closeSheet(); render();
-  toast('已整理：改 '+nSet+' 筆、刪 '+nDel+' 筆');
+  if(r.del){
+    for(i=0;i<S.pays.length;i++){ if(drop[S.pays[i].id]) tomb(S.pays[i].id); else keep.push(S.pays[i]); }
+    S.pays=keep;
+  }
+  return r;
+}
+function fixZeroPays(){
+  var r=applyZeroPlans();
+  save(); closeSheet(); render();
+  toast('已整理：改 '+r.set+' 筆、刪 '+r.del+' 筆');
+}
+/* v3.30：0 元繳款紀錄自動整理。只在跟雲端同步成功之後（這台資料是最新的）或沒設雲端時跑：
+   這台資料舊、別台已經記了真的繳款時，在這裡改成帳單金額會變成同一期繳兩次。
+   帳單還沒匯入的不動，之後同步進來了下一輪就會整理。 */
+function autoZeroPays(){
+  var r=applyZeroPlans();
+  if(!r.set && !r.del) return;
+  save(); syncRender();
+  toast('已自動整理 0 元繳款紀錄：改 '+r.set+' 筆、刪 '+r.del+' 筆');
 }
 /* 2026-09-05 → 2026/09。帳單上的「期別」就用結帳日的年月，一個月一期。 */
 function cycLabel(cyc){ return String(cyc||'').slice(0,7).replace('-', '/'); }
@@ -4521,6 +4553,7 @@ function syncDone(manual, n, quietCheck){
   if(quietCheck){ S.sync.at = Date.now(); }
   syncMark('ok', '');
   if(manual) toast(n ? ('已同步 ' + n + ' 筆改動') : '已同步');
+  autoZeroPays();
 }
 function syncMark(state, err){
   SYNC.state = state; SYNC.err = err || '';
@@ -4556,6 +4589,7 @@ function syncInit(){
 /* ============ 啟動 ============ */
 load();
 go('ov');
+if(!syncable()) autoZeroPays();       /* 有雲端的等同步完（資料最新）再整理，見 syncDone */
 watchBreakpoint();
 syncInit();
 document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeSheet(); });
