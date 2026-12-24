@@ -467,7 +467,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
 
 /* 年度統計：電腦是表格，手機每張卡一塊、數字排兩欄 */
 .ysel{width:auto;min-width:190px;padding:8px 12px}
-.ytot td{font-weight:700}
+.ytot td,.ytbl .ynet{font-weight:700}
 .yblk{margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
 .yblk .flab{width:auto;text-align:left;margin-bottom:4px}
 @media (max-width:599.98px){
@@ -478,6 +478,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
   .ytbl tr.yhd{display:none}
   .ytbl td{display:flex;justify-content:space-between;gap:6px;padding:1px 0;border:0}
   .ytbl td:first-child{grid-column:1/-1;display:block;font-weight:600;padding-bottom:3px}
+  .ytbl td.ynet{grid-column:1/-1}
   .ytbl td[data-l]:before{content:attr(data-l);color:var(--dim2);font-size:12px;font-weight:400}
 }
 
@@ -552,6 +553,8 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.32：年度統計的大字改成明細加總（扣掉退款、回饋、折抵後的淨額），各卡也列出；收了又減免的年費互相抵掉，
+          不算進年費、刷卡額和退款；對帳的差額改寫成「明細多／少」並說明意思。
    v3.31：新增「年度統計」（只讀）：選年份和銀行，依卡別列出刷卡額、年費、退款、現金回饋、點數折抵與紅利點數，
           可切換依帳單月或依交易日期；並逐期比對「本期應繳」和明細加總，標出差額與已知原因。
    v3.30：總覽的待繳帳單標出合計；0 元繳款紀錄同步後自動整理（帳單還沒匯入的先不動，進來後再整理；繳款日過了 45 天、沒帳單也沒消費的期別直接刪）。
@@ -582,7 +585,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.31';
+var APP_VER = 'v3.32';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -3069,7 +3072,8 @@ function vAnalysis(){
 
 /* ============ 視圖：年度統計（v3.31） ============
    只讀：這一頁只算數字，不改任何資料、不存檔、不觸發同步。
-   刷卡額＝消費；年費＝摘要含「年費」的消費；用點數換的折抵跟現金回饋分開。
+   明細加總＝這一年全部明細相加（退款、回饋、折抵是負數），是最主要的數字；刷卡額＝消費；用點數換的折抵跟現金回饋分開。
+   年費＝摘要含「年費」的消費，只算實際收的：之後有減免的（yrWaived）互相抵掉，年費、刷卡額、退款都不算，明細加總不變。
    對帳的「本期應繳」是匯入帳單時存下的金額（跟 Bills 分頁同一個數字），重複匯入的同一期只算一次。 */
 var YRV = {y:0, bank:'', byDate:false, open:{}};
 /* 匯入時依設定不列入明細的固定項目（對應 statement_reader.py 的 SKIP_ITEMS）：明細會比應繳多出這筆 */
@@ -3082,19 +3086,54 @@ function yrIsPt(t){
   if(!/折抵|抵扣|扣抵|抵用|兌換/.test(m)) return false;
   return !(/現金回饋/.test(m) && !/點|紅利|積分|POINT/i.test(m));
 }
-function yrSum(){ return {n:0, total:0, spend:0, fee:0, refund:0, rebate:0, pt:0, fees:[], ptRef:[]}; }
+function yrSum(){ return {n:0, total:0, spend:0, fee:0, buy:0, refund:0, rebate:0, pt:0, fees:[], wv:[], ptRef:[]}; }
+function yrIsFee(t){ return String(t.m||'').indexOf('年費')>=0; }
+/* 這筆算在哪一欄 */
+function yrBucket(t){
+  var k=t.kind;
+  if(k!=='消費' && k!=='回饋' && k!=='退款') k = (Number(t.a)||0)>=0 ? '消費' : '退款';      /* 手動記帳沒有種類 */
+  return k==='消費' ? 'spend' : (k==='退款' ? 'refund' : (yrIsPt(t) ? 'pt' : 'rebate'));
+}
 function yrAdd(o, t){
-  var a=Number(t.a)||0, k=t.kind;
-  if(k!=='消費' && k!=='回饋' && k!=='退款') k = a>=0 ? '消費' : '退款';      /* 手動記帳沒有種類 */
-  o.n++; o.total+=a;
-  if(k==='消費'){
-    o.spend+=a;
-    if(String(t.m||'').indexOf('年費')>=0){ o.fee+=a; o.fees.push(t); }
-  }else if(k==='退款'){
-    o.refund+=a;
-    if(yrIsPt(t)) o.ptRef.push(t);
-  }else if(yrIsPt(t)) o.pt+=a;
-  else o.rebate+=a;
+  var a=Number(t.a)||0, k=yrBucket(t);
+  o.n++; o.total+=a; o[k]+=a;
+  if(k==='spend'){
+    if(yrIsFee(t)){ o.fee+=a; o.fees.push(t); }
+    else o.buy+=a;
+  }else if(k==='refund' && yrIsPt(t)) o.ptRef.push(t);
+}
+/* 收了又減免的年費：每筆減免（負數、摘要含「年費」）配一筆同一家銀行、6 期內先收的年費，回 [{f:年費, w:減免, a:抵掉的金額}]。
+   同金額、同一張卡的優先，再來是最近收的；不同卡的要同金額才配（有的帳單減免列沒印卡號）。
+   「年費回饋」不是減免：年費照收，刷到門檻才另外回饋（聯邦理財型無限卡）。 */
+function yrWaived(CM){
+  var F=[], W=[], out=[], i, j, t, a, f, w, g, r, best, top, x;
+  function per(q){ return String(q.cyc||q.d||'').slice(0,7); }
+  for(i=0;i<S.txns.length;i++){
+    t=S.txns[i]; a=Number(t.a)||0;
+    if(!a || !yrIsFee(t)) continue;
+    x={t:t, b:CM[t.cid] ? bankKey(CM[t.cid]) : '?'+t.cid, left:Math.abs(a)};
+    if(a<0){ if(!/回饋/.test(t.m)) W.push(x); }
+    else if(yrBucket(t)==='spend') F.push(x);
+  }
+  W.sort(function(p,q){ return per(p.t)<per(q.t) ? -1 : (per(p.t)>per(q.t) ? 1 : 0); });
+  for(i=0;i<W.length;i++){
+    w=W[i];
+    while(w.left>0){
+      best=null; top=-1;
+      for(j=0;j<F.length;j++){
+        f=F[j]; g=ymDiff(per(w.t), per(f.t));
+        if(f.b!==w.b || f.left<=0 || !(g>=0 && g<=6)) continue;
+        if(f.t.cid!==w.t.cid && f.left!==w.left) continue;
+        r=(f.left===w.left?20:0)+(f.t.cid===w.t.cid?10:0)+(6-g);
+        if(r>top){ top=r; best=f; }
+      }
+      if(!best) break;
+      x=Math.min(best.left, w.left);
+      out.push({f:best.t, w:w.t, a:x});
+      best.left-=x; w.left-=x;
+    }
+  }
+  return out;
 }
 function yrBankName(b){
   if(b==='?') return '已刪除的卡片';
@@ -3104,7 +3143,9 @@ function yrBankName(b){
 }
 /* 這一年各銀行、各卡的加總 */
 function yrStats(y, bank, byDate){
-  var R={all:yrSum(), banks:{}, noCyc:0}, CM={}, i, t, c, b, k;
+  var R={all:yrSum(), banks:{}, noCyc:0}, CM={}, P, i, t, c, b, k;
+  function inYr(q){ return String((byDate ? q.d : q.cyc)||'').slice(0,4)===String(y); }
+  function each(q, fn){ var g=R.banks[CM[q.cid] ? bankKey(CM[q.cid]) : '?']; fn(R.all); fn(g.sum); fn(g.cards[q.cid]); }
   for(i=0;i<S.cards.length;i++) CM[S.cards[i].id]=S.cards[i];
   for(i=0;i<S.txns.length;i++){
     t=S.txns[i]; c=CM[t.cid]; b=c ? bankKey(c) : '?';
@@ -3116,6 +3157,15 @@ function yrStats(y, bank, byDate){
     if(!R.banks[b].cards[t.cid]) R.banks[b].cards[t.cid]=yrSum();
     yrAdd(R.all, t); yrAdd(R.banks[b].sum, t); yrAdd(R.banks[b].cards[t.cid], t);
   }
+  /* 減免的年費：收和減免都在這一年就整組抵掉；減免落在別的年度時只拿掉年費，刷卡額留著，跟明細加總才對得起來 */
+  P=yrWaived(CM);
+  P.forEach(function(p){
+    c=CM[p.f.cid];
+    if(!inYr(p.f) || (bank && (c ? bankKey(c) : '?')!==bank)) return;
+    var both=inYr(p.w);
+    each(p.f, function(o){ o.fee-=p.a; o.wv.push({p:p, both:both}); if(both){ o.spend-=p.a; o.total-=p.a; } });
+    if(both) each(p.w, function(o){ o[yrBucket(p.w)]+=p.a; o.total+=p.a; });      /* 減免列掛在別張卡時，兩張卡的加總都要跟著抵 */
+  });
   return R;
 }
 /* 結帳月 ym 各銀行的本期應繳。跟帳單頁用同一套規則：同一期有新舊兩把鍵只取一把，不同帳單才相加 */
@@ -3179,7 +3229,8 @@ function yrRecons(y){
         r.why = cnt[r.diff]>1
           ? '帳單上的'+YR_SKIP[b]+'依匯入設定不列入明細，所以明細比應繳多；這筆也沒有算進上面的現金回饋。'
           : '差額跟其他期不同：可能是'+YR_SKIP[b]+'（依匯入設定不列入明細）那期金額不一樣，或另有漏掉的明細，要對照帳單。';
-      else r.why='原因未確認（明細比應繳'+(r.diff>0?'多':'少')+'）。';
+      else if(r.diff>0) r.why='原因未確認（明細比應繳多）。';
+      else r.why='明細比應繳少：常見是上期帳單先被點數或退款抵掉一部分，銀行少扣的錢併進這期應繳；也可能有消費沒匯入，要對照帳單。';
     }
     if(rows.length) out[b]=rows;
   }
@@ -3198,10 +3249,13 @@ function yrPoints(code, y){
   }
   return out;
 }
+function yrParts(o){
+  return [['刷卡額',o.spend],['其中年費',o.fee],['扣掉年費後',o.buy],['退款',o.refund],['現金回饋',o.rebate],['點數折抵',o.pt]];
+}
 function yrCells(o){
-  var L=[['刷卡額',o.spend],['其中年費',o.fee],['扣掉年費後',o.spend-o.fee],['退款',o.refund],['現金回饋',o.rebate],['點數折抵',o.pt]], h='', i;
+  var L=[['明細加總',o.total]].concat(yrParts(o)), h='', i;
   for(i=0;i<L.length;i++)
-    h += '<td class="num r" data-l="'+L[i][0]+'"'+(L[i][1]<0?' style="color:var(--mint)"':'')+'>'
+    h += '<td class="num r'+(i?'':' ynet')+'" data-l="'+L[i][0]+'"'+(L[i][1]<0?' style="color:var(--mint)"':'')+'>'
       +  (L[i][1] ? money(L[i][1]) : '<span class="mut2">—</span>')+'</td>';
   return h;
 }
@@ -3212,13 +3266,14 @@ function yrReconHTML(b, rows, single){
     if(r.diff!==null){ ncmp++; sd+=r.due; st+=r.sum; sf+=r.diff; if(r.diff) nd++; }
     if(r.why){ if(!W[r.why]){ W[r.why]=[]; wl.push(r.why); } W[r.why].push((r.m+1)+'月'); }
   }
-  var head='對帳 '+ncmp+' 期 · '+(nd ? nd+' 期有差額' : '全部對得上');
+  var head='對帳 '+ncmp+' 期 · '+(nd ? nd+' 期跟帳單應繳不同' : '全部對得上');
   if(single) h='<div class="flab">'+head+'</div>';
   else h='<button class="bxt" style="margin-top:0;border-top:0;padding-top:2px" onclick="toggleYrRecon(\''+jsq(b)+'\')" aria-expanded="'+(open?'true':'false')+'">'
     + '<span>'+head+'</span><span class="sp"></span>'
-    + (nd ? '<span class="num" style="color:var(--amber)">差 '+money(sf)+'</span>' : '<span style="color:var(--mint)">✓</span>')
+    + (nd ? '<span class="num" style="color:var(--amber)">'+(sf ? '明細'+(sf>0?'多 ':'少 ')+money(Math.abs(sf)) : '一多一少，合計相同')+'</span>' : '<span style="color:var(--mint)">✓</span>')
     + '<span class="chev">'+(open?'▾':'▸')+'</span></button>';
   if(open){
+    if(nd) h += '<div class="mut2" style="margin:2px 0 6px;line-height:1.6">差額＝匯入的明細加總－帳單印的本期應繳，只是核對用，不是欠款。正數多半是帳單上有折抵沒存成明細；負數是應繳裡有明細沒有的金額。</div>';
     h += '<table class="tbl yrec"><tr><th>帳單月</th><th class="r">本期應繳</th><th class="r">明細加總</th><th class="r">差額</th></tr>';
     for(i=0;i<rows.length;i++){
       r=rows[i];
@@ -3233,12 +3288,13 @@ function yrReconHTML(b, rows, single){
   }
   return '<div class="yblk">'+h+'</div>';
 }
+function yrFeeLine(t){ return esc(String(t.d||'').slice(5).replace('-','/')+' '+t.m); }
 function yrBankHTML(b, B, recon, y, single){
   var h='', i, k, ids=[], none=[], c, o, P=yrPoints(b, y), hasDeb=false;
   if(B){
     for(k in B.cards){ if(B.cards.hasOwnProperty(k)) ids.push(k); }
-    ids.sort(function(p,q){ return B.cards[q].spend-B.cards[p].spend; });
-    h += '<table class="tbl ytbl"><tr class="yhd"><th>卡別</th><th class="r">刷卡額</th><th class="r">其中年費</th><th class="r">扣掉年費後</th>'
+    ids.sort(function(p,q){ return B.cards[q].total-B.cards[p].total; });
+    h += '<table class="tbl ytbl"><tr class="yhd"><th>卡別</th><th class="r">明細加總</th><th class="r">刷卡額</th><th class="r">其中年費</th><th class="r">扣掉年費後</th>'
       +  '<th class="r">退款</th><th class="r">現金回饋</th><th class="r">點數折抵</th></tr>';
     for(i=0;i<ids.length;i++){
       c=byId(S.cards, ids[i]);
@@ -3248,11 +3304,18 @@ function yrBankHTML(b, B, recon, y, single){
     if(ids.length>1) h += '<tr class="ytot"><td>小計</td>'+yrCells(B.sum)+'</tr>';
     h += '</table>';
     o=B.sum;
-    if(o.fees.length){
-      k=[];
-      for(i=0;i<o.fees.length;i++) k.push(esc(String(o.fees[i].d||'').slice(5).replace('-','/')+' '+o.fees[i].m)+' '+money(o.fees[i].a));
-      h += '<div class="mut2" style="margin-top:6px">年費：'+k.join('；')+'</div>';
+    var W={};
+    for(i=0;i<o.wv.length;i++){ k=o.wv[i].p; W[k.f.id]=(W[k.f.id]||0)+k.a; }
+    k=[];
+    for(i=0;i<o.fees.length;i++){
+      c=Number(o.fees[i].a)-(W[o.fees[i].id]||0);
+      if(c>0) k.push(yrFeeLine(o.fees[i])+' '+money(c)+(W[o.fees[i].id] ? '（原 '+money(o.fees[i].a)+'，已減免一部分）' : ''));
     }
+    if(k.length) h += '<div class="mut2" style="margin-top:6px">實收年費：'+k.join('；')+'</div>';
+    k=[];
+    for(i=0;i<o.wv.length;i++)
+      k.push(yrFeeLine(o.wv[i].p.f)+' '+money(o.wv[i].p.a)+(o.wv[i].both ? '' : '（減免在 '+esc(String((!YRV.byDate && o.wv[i].p.w.cyc) || o.wv[i].p.w.d || '').slice(0,7).replace('-','/'))+'，退款算在那一年）'));
+    if(k.length) h += '<div class="mut2" style="margin-top:6px">已減免、不算年費：'+k.join('；')+'</div>';
     if(o.ptRef.length){
       k=[];
       for(i=0;i<o.ptRef.length;i++) k.push(esc(o.ptRef[i].m)+' '+money(o.ptRef[i].a));
@@ -3315,23 +3378,23 @@ function vYear(){
   if(R.noCyc) h += '<div class="mut2 anote">另有 '+R.noCyc+' 筆手動記帳沒有帳單月，切到「依交易日期」才會算進來。</div>';
   h = '<section class="sec">'+h+'</section>';
 
-  var L=[['其中年費',a.fee],['扣掉年費後',a.spend-a.fee],['退款',a.refund],['現金回饋',a.rebate],['點數折抵',a.pt],['明細加總',a.total]], g='';
+  var L=yrParts(a), g='';
   for(i=0;i<L.length;i++) g += '<div><span class="k">'+L[i][0]+'</span><span class="v num">'+money(L[i][1])+'</span></div>';
-  h += sec('', '<div class="hero" id="yrHero"><div class="lab">'+y+' 年刷卡額 · '+esc(YRV.bank ? yrBankName(YRV.bank) : '全部銀行')+'</div>'
-    +  '<div class="big num" style="color:var(--brass)"><small>NT$</small>'+money(a.spend)+'</div>'
-    +  '<div class="legend" style="margin-top:8px"><span>'+a.n+' 筆明細</span></div>'
+  h += sec('', '<div class="hero" id="yrHero"><div class="lab">'+y+' 年明細加總 · '+esc(YRV.bank ? yrBankName(YRV.bank) : '全部銀行')+'</div>'
+    +  '<div class="big num" style="color:var(--brass)"><small>NT$</small>'+money(a.total)+'</div>'
+    +  '<div class="legend" style="margin-top:8px"><span>'+a.n+' 筆明細 · 刷卡額扣掉退款、現金回饋、點數折抵</span></div>'
     +  '<div class="stat3 an-breakdown" style="margin-top:10px">'+g+'</div></div>');
 
   var show=[], single=!!YRV.bank;
   if(single) show=[YRV.bank];
   else{
     for(i=0;i<bl.length;i++) if(R.banks[bl[i]] || C[bl[i]] || yrPoints(bl[i], y).length) show.push(bl[i]);
-    show.sort(function(p,q){ return (R.banks[q]?R.banks[q].sum.spend:0)-(R.banks[p]?R.banks[p].sum.spend:0) || (p<q?-1:1); });
+    show.sort(function(p,q){ return (R.banks[q]?R.banks[q].sum.total:0)-(R.banks[p]?R.banks[p].sum.total:0) || (p<q?-1:1); });
     if(R.banks['?']) show.push('?');
   }
   for(i=0;i<show.length;i++){ b=show[i]; h += yrBankHTML(b, R.banks[b], C[b], y, single); }
   if(!show.length) h += '<div class="empty"><p>'+y+' 年沒有資料。</p></div>';
-  return h + '<div class="mut2 note">年費是摘要含「年費」的消費；年費減免算在退款。點數折抵是用點數或紅利換的折抵，不算現金回饋。差額＝明細加總－本期應繳。'
+  return h + '<div class="mut2 note">明細加總＝刷卡額＋退款＋現金回饋＋點數折抵（後三項是負數）。年費是摘要含「年費」的消費，只算實際收的；收了又減免的互相抵掉，刷卡額和退款也不列。點數折抵是用點數或紅利換的折抵，不算現金回饋。'
     + '本期應繳是匯入帳單時存下的金額，在帳單頁改過就用改過的。這一頁只讀資料，不會改任何內容。</div>';
 }
 
