@@ -465,6 +465,22 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
 .tbl th{letter-spacing:.03em}
 .tbl tbody tr{transition:background-color .15s}
 
+/* 年度統計：電腦是表格，手機每張卡一塊、數字排兩欄 */
+.ysel{width:auto;min-width:190px;padding:8px 12px}
+.ytot td{font-weight:700}
+.yblk{margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
+.yblk .flab{width:auto;text-align:left;margin-bottom:4px}
+@media (max-width:599.98px){
+  .ysel{width:100%}
+  .ytbl,.ytbl tbody{display:block}
+  .ytbl tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 18px;padding:10px 0;border-bottom:1px solid var(--line2)}
+  .ytbl tr:last-child{border-bottom:0}
+  .ytbl tr.yhd{display:none}
+  .ytbl td{display:flex;justify-content:space-between;gap:6px;padding:1px 0;border:0}
+  .ytbl td:first-child{grid-column:1/-1;display:block;font-weight:600;padding-bottom:3px}
+  .ytbl td[data-l]:before{content:attr(data-l);color:var(--dim2);font-size:12px;font-weight:400}
+}
+
 /* 彈出層與提示 */
 #bd{background:rgba(3,6,10,.6)}
 #bd.on{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
@@ -513,6 +529,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
   <button id="t_add" onclick="go('add')"><span class="g">✎</span><span>記帳</span></button>
   <button id="t_bl"  onclick="go('bl')"><span class="g">◆</span><span>帳單</span></button>
   <button id="t_an"  onclick="go('an')"><span class="g">▲</span><span>分析</span></button>
+  <button id="t_yr"  onclick="go('yr')"><span class="g">Σ</span><span>年度</span></button>
   <button id="t_st"  onclick="go('st')"><span class="g">⚙</span><span>設定</span></button>
 </nav>
 
@@ -535,6 +552,8 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.31：新增「年度統計」（只讀）：選年份和銀行，依卡別列出刷卡額、年費、退款、現金回饋、點數折抵與紅利點數，
+          可切換依帳單月或依交易日期；並逐期比對「本期應繳」和明細加總，標出差額與已知原因。
    v3.30：總覽的待繳帳單標出合計；0 元繳款紀錄同步後自動整理（帳單還沒匯入的先不動，進來後再整理；繳款日過了 45 天、沒帳單也沒消費的期別直接刪）。
    v3.29：外觀精修（表面層次、主要數字、選單選中標示、按鈕與輸入框回饋），功能不變。
    v3.28：電腦上「匯出備份」直接存到下載資料夾；手機分享失敗時也改成直接下載。
@@ -563,7 +582,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.30';
+var APP_VER = 'v3.31';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -595,7 +614,7 @@ var CAT_RULES = [
   ['超', /全聯|px\s*mart|家樂福|carrefour|美廉社|楓康|愛買|頂好|wellcome|聖德科斯|棉花田|超市|量販|大潤發|rt-?mart|統一超商|7-?eleven|7-11|全家(?!福)|family\s*mart|萊爾富|hi-?life|ok超商|ok\s*mart|便利商店|屈臣氏|watsons|康是美|cosmed|寶雅|poya|大創|daiso|無印良品|muji|宜得利|nitori|ikea|特力屋|小北百貨|生活工場|日藥本舖|松本清/i],
   ['食', /momo\s*paradise|麥當勞|mcdonald|肯德基|\bkfc\b|摩斯|mos\s*burger|漢堡|burger|星巴克|starbucks|路易莎|louisa|85度c|cama|丹堤|咖啡|coffee|cafe|café|50嵐|清心|可不可|迷客夏|茶湯會|春水堂|大茗|麻古|鶴茶樓|coco都可|珍煮丹|龜記|得正|五桐號|comebuy|日出茶太|鮮茶道|茶|飲料|飲品|手搖|餐|食|麵|飯|鍋|燒肉|燒烤|烤肉|牛排|steak|壽司|sushi|拉麵|ramen|丼|便當|早午餐|早點|小吃|美食|烘焙|bakery|蛋糕|甜點|冰品|豆花|pizza|披薩|必勝客|達美樂|subway|鼎泰豐|爭鮮|王品|饗|瓦城|八方雲集|吉野家|大戶屋|薩莉亞|一蘭|一風堂|屋馬|海底撈|築間|石二鍋|胖老爹|頂呱呱|繼光|鬍鬚張|滷味|鹹酥雞|雞排|居酒屋|酒館|bistro|restaurant|kitchen|diner|grill/i]
 ];
-var TAB_NAME = {ov:'總覽', cd:'卡片', add:'記帳', bl:'帳單', an:'分析', st:'設定'};
+var TAB_NAME = {ov:'總覽', cd:'卡片', add:'記帳', bl:'帳單', an:'分析', yr:'年度統計', st:'設定'};
 
 /* e-Bill 全國繳費網「信用卡機構」代號（參考用，實際以帳單或 e-Bill 選單為準） */
 var BANKS = [
@@ -988,7 +1007,7 @@ function flushRules(manual){
 function refreshCats(){
   if(TAB==='bl'){ var b=$('bBody'); if(b){ b.innerHTML=billBodyHTML(); return; } }
   if(TAB==='add'){ var r=$('aRecent'); if(r){ r.innerHTML=manualRecentHTML(); return; } }
-  if(TAB==='ov' || TAB==='an' || TAB==='st' || TAB==='bl' || TAB==='add') render();
+  if(TAB==='ov' || TAB==='an' || TAB==='yr' || TAB==='st' || TAB==='bl' || TAB==='add') render();
 }
 function catChips(cur, fn){
   var h='', i;
@@ -1535,7 +1554,7 @@ function paidOfG(g){
 /* ============ 導覽 ============ */
 function go(tab){
   TAB = tab;
-  var ids=['ov','cd','add','bl','an','st'];
+  var ids=['ov','cd','add','bl','an','yr','st'];
   for(var i=0;i<ids.length;i++){ $('t_'+ids[i]).className = (ids[i]===tab?'on':''); }
   window.scrollTo(0,0);
   render();
@@ -1548,6 +1567,7 @@ function render(){
   if(TAB==='add') h = vAdd();
   if(TAB==='bl')  h = vBills();
   if(TAB==='an')  h = vAnalysis();
+  if(TAB==='yr')  h = vYear();
   if(TAB==='st')  h = vSettings();
   $('app').innerHTML = h;
   $('btnPriv').className = 'ico' + (S.cfg.privacy?' on':'');
@@ -3045,6 +3065,274 @@ function vAnalysis(){
   var cols = B.recon ? [['hero','fee','recon','comp'],['bars','cat','rec','rank','pts']]
                      : [['hero','fee','cat','comp'],['bars','rec','rank','pts']];
   return lay(B, ['filt','hero','fee','bars','cat','rec','recon','rank','pts','comp'], cols, 'c66', ['filt']);
+}
+
+/* ============ 視圖：年度統計（v3.31） ============
+   只讀：這一頁只算數字，不改任何資料、不存檔、不觸發同步。
+   刷卡額＝消費；年費＝摘要含「年費」的消費；用點數換的折抵跟現金回饋分開。
+   對帳的「本期應繳」是匯入帳單時存下的金額（跟 Bills 分頁同一個數字），重複匯入的同一期只算一次。 */
+var YRV = {y:0, bank:'', byDate:false, open:{}};
+/* 匯入時依設定不列入明細的固定項目（對應 statement_reader.py 的 SKIP_ITEMS）：明細會比應繳多出這筆 */
+var YR_SKIP = {'803':'年費回饋'};
+function setYrBank(v){ YRV.bank=v; render(); }
+function toggleYrRecon(b){ YRV.open[b]=!YRV.open[b]; render(); }
+/* 用點數、紅利換的折抵。「現金回饋折抵」不是點數 */
+function yrIsPt(t){
+  var m=String(t.m||'');
+  if(!/折抵|抵扣|扣抵|抵用|兌換/.test(m)) return false;
+  return !(/現金回饋/.test(m) && !/點|紅利|積分|POINT/i.test(m));
+}
+function yrSum(){ return {n:0, total:0, spend:0, fee:0, refund:0, rebate:0, pt:0, fees:[], ptRef:[]}; }
+function yrAdd(o, t){
+  var a=Number(t.a)||0, k=t.kind;
+  if(k!=='消費' && k!=='回饋' && k!=='退款') k = a>=0 ? '消費' : '退款';      /* 手動記帳沒有種類 */
+  o.n++; o.total+=a;
+  if(k==='消費'){
+    o.spend+=a;
+    if(String(t.m||'').indexOf('年費')>=0){ o.fee+=a; o.fees.push(t); }
+  }else if(k==='退款'){
+    o.refund+=a;
+    if(yrIsPt(t)) o.ptRef.push(t);
+  }else if(yrIsPt(t)) o.pt+=a;
+  else o.rebate+=a;
+}
+function yrBankName(b){
+  if(b==='?') return '已刪除的卡片';
+  if(b.charAt(0)!=='C') return bankLabel(b);
+  var c=byId(S.cards, b.slice(1));
+  return c ? cardTitle(c) : '未設定機構';
+}
+/* 這一年各銀行、各卡的加總 */
+function yrStats(y, bank, byDate){
+  var R={all:yrSum(), banks:{}, noCyc:0}, CM={}, i, t, c, b, k;
+  for(i=0;i<S.cards.length;i++) CM[S.cards[i].id]=S.cards[i];
+  for(i=0;i<S.txns.length;i++){
+    t=S.txns[i]; c=CM[t.cid]; b=c ? bankKey(c) : '?';
+    if(bank && b!==bank) continue;
+    k=String((byDate ? t.d : t.cyc)||'').slice(0,4);
+    if(!byDate && !k && String(t.d||'').slice(0,4)===String(y)) R.noCyc++;
+    if(k!==String(y)) continue;
+    if(!R.banks[b]) R.banks[b]={sum:yrSum(), cards:{}};
+    if(!R.banks[b].cards[t.cid]) R.banks[b].cards[t.cid]=yrSum();
+    yrAdd(R.all, t); yrAdd(R.banks[b].sum, t); yrAdd(R.banks[b].cards[t.cid], t);
+  }
+  return R;
+}
+/* 結帳月 ym 各銀行的本期應繳。跟帳單頁用同一套規則：同一期有新舊兩把鍵只取一把，不同帳單才相加 */
+function yrDue(ym1){
+  var gs=billGroups(cycRef(ym1)), o={}, has={}, old={}, OV=S.ovr||{}, i, b, k, at;
+  for(i=0;i<gs.length;i++){
+    b=gs[i].code || gs[i].key; has[b]=1;
+    if(gs[i].hasOvr) o[b]=(o[b]||0)+gs[i].amt;
+  }
+  /* 整家都停用的銀行沒有群組：直接看存下的金額，同一期只有一種金額才採用 */
+  for(k in OV){
+    if(!OV.hasOwnProperty(k) || k.charAt(0)!=='B') continue;
+    at=k.indexOf('@'); b=k.slice(1, at).split('|')[0];
+    if(at<0 || has[b] || k.slice(at+1, at+8)!==ym1) continue;
+    if(!old[b]) old[b]={};
+    old[b][Number(OV[k])||0]=1;
+  }
+  for(b in old){
+    if(!old.hasOwnProperty(b)) continue;
+    k=Object.keys(old[b]);
+    if(k.length===1) o[b]=Number(k[0]);
+  }
+  return o;
+}
+/* 逐期對帳：這一年每個帳單月的應繳、明細加總、差額（明細－應繳）。簽帳金融卡沒有應繳帳單，不列入。
+   有的銀行帳單標的月份比結帳月早一個月（玉山），金額存在結帳月，所以先換算再比。 */
+function yrRecons(y){
+  var M=perMap(), CM={}, T={}, V={}, D={}, out={}, i, t, c, b, k, m, lab, ym1, off, due, x, rows, cnt, r;
+  for(i=0;i<S.cards.length;i++){
+    c=S.cards[i]; CM[c.id]=c;
+    if(!c.deb && !T[bankKey(c)]){ T[bankKey(c)]={}; V[bankKey(c)]={}; }
+  }
+  for(i=0;i<S.txns.length;i++){
+    t=S.txns[i]; c=CM[t.cid]; k=M[t.id];
+    if(!c || c.deb || !k) continue;
+    b=bankKey(c); lab=String(t.cyc||'').slice(0,7);
+    if(!T[b][k]) T[b][k]={s:0, n:0};
+    T[b][k].s+=Number(t.a)||0; T[b][k].n++;
+    if(/^\d{4}-\d{2}$/.test(lab)){ x=ymDiff(k, lab); V[b][x]=(V[b][x]||0)+1; }
+  }
+  for(b in T){
+    if(!T.hasOwnProperty(b)) continue;
+    off=0; x=0; rows=[]; cnt={};
+    for(k in V[b]){ if(V[b].hasOwnProperty(k) && V[b][k]>x){ x=V[b][k]; off=Number(k); } }
+    for(m=0;m<12;m++){
+      ym1=ymAdd(ym(y,m), off);
+      if(!D[ym1]) D[ym1]=yrDue(ym1);
+      due=D[ym1][b]; x=T[b][ym1];
+      if(due===undefined && !x) continue;
+      r={m:m, due:due, sum:x?Math.round(x.s):0, n:x?x.n:0, why:''};
+      r.diff = due===undefined ? null : r.sum-Math.round(due);
+      if(r.diff) cnt[r.diff]=(cnt[r.diff]||0)+1;
+      rows.push(r);
+    }
+    for(i=0;i<rows.length;i++){
+      r=rows[i];
+      if(r.diff===null) r.why='沒有帳單金額，無法比較。';
+      else if(!r.diff) continue;
+      else if(!r.n) r.why='有帳單金額，但沒有匯入明細。';
+      else if(YR_SKIP[b] && r.diff>0)
+        r.why = cnt[r.diff]>1
+          ? '帳單上的'+YR_SKIP[b]+'依匯入設定不列入明細，所以明細比應繳多；這筆也沒有算進上面的現金回饋。'
+          : '差額跟其他期不同：可能是'+YR_SKIP[b]+'（依匯入設定不列入明細）那期金額不一樣，或另有漏掉的明細，要對照帳單。';
+      else r.why='原因未確認（明細比應繳'+(r.diff>0?'多':'少')+'）。';
+    }
+    if(rows.length) out[b]=rows;
+  }
+  return out;
+}
+/* 這一年每種點數的累積、使用與最後一期的餘額 */
+function yrPoints(code, y){
+  var rs=ptRows(code), M={}, out=[], i, r, p;
+  for(i=0;i<rs.length;i++){
+    r=rs[i];
+    if(r.cyc.slice(0,4)!==String(y)) continue;
+    p=M[r.name];
+    if(!p){ p=M[r.name]={name:r.name, unit:r.unit, add:0, adj:0, used:0, bal:r.bal, cyc:r.cyc, ok:true}; out.push(p); }
+    p.add+=r.add; p.adj+=r.adj; p.used+=Math.abs(r.used);         /* 有的帳單把使用印成負數 */
+    if(!r.ok) p.ok=false;
+  }
+  return out;
+}
+function yrCells(o){
+  var L=[['刷卡額',o.spend],['其中年費',o.fee],['扣掉年費後',o.spend-o.fee],['退款',o.refund],['現金回饋',o.rebate],['點數折抵',o.pt]], h='', i;
+  for(i=0;i<L.length;i++)
+    h += '<td class="num r" data-l="'+L[i][0]+'"'+(L[i][1]<0?' style="color:var(--mint)"':'')+'>'
+      +  (L[i][1] ? money(L[i][1]) : '<span class="mut2">—</span>')+'</td>';
+  return h;
+}
+function yrReconHTML(b, rows, single){
+  var nd=0, sd=0, st=0, sf=0, ncmp=0, W={}, wl=[], h='', i, r, open=single || !!YRV.open[b];
+  for(i=0;i<rows.length;i++){
+    r=rows[i];
+    if(r.diff!==null){ ncmp++; sd+=r.due; st+=r.sum; sf+=r.diff; if(r.diff) nd++; }
+    if(r.why){ if(!W[r.why]){ W[r.why]=[]; wl.push(r.why); } W[r.why].push((r.m+1)+'月'); }
+  }
+  var head='對帳 '+ncmp+' 期 · '+(nd ? nd+' 期有差額' : '全部對得上');
+  if(single) h='<div class="flab">'+head+'</div>';
+  else h='<button class="bxt" style="margin-top:0;border-top:0;padding-top:2px" onclick="toggleYrRecon(\''+jsq(b)+'\')" aria-expanded="'+(open?'true':'false')+'">'
+    + '<span>'+head+'</span><span class="sp"></span>'
+    + (nd ? '<span class="num" style="color:var(--amber)">差 '+money(sf)+'</span>' : '<span style="color:var(--mint)">✓</span>')
+    + '<span class="chev">'+(open?'▾':'▸')+'</span></button>';
+  if(open){
+    h += '<table class="tbl yrec"><tr><th>帳單月</th><th class="r">本期應繳</th><th class="r">明細加總</th><th class="r">差額</th></tr>';
+    for(i=0;i<rows.length;i++){
+      r=rows[i];
+      h += '<tr><td class="num">'+(r.m+1)+'月</td><td class="num r">'+(r.due===undefined?'—':money(r.due))+'</td>'
+        +  '<td class="num r">'+money(r.sum)+'</td><td class="num r" style="color:'
+        +  (r.diff===null ? 'var(--dim2)">—' : (r.diff ? 'var(--amber)">'+money(r.diff) : 'var(--mint)">✓'))+'</td></tr>';
+    }
+    h += '<tr class="ytot"><td>合計</td><td class="num r">'+money(sd)+'</td><td class="num r">'+money(st)+'</td>'
+      +  '<td class="num r" style="color:'+(sf?'var(--amber)':'var(--mint)')+'">'+money(sf)+'</td></tr></table>';
+    for(i=0;i<wl.length;i++)
+      h += '<div class="mut2" style="margin-top:6px;line-height:1.6"><b style="color:var(--dim)">'+W[wl[i]].join('、')+'</b>：'+esc(wl[i])+'</div>';
+  }
+  return '<div class="yblk">'+h+'</div>';
+}
+function yrBankHTML(b, B, recon, y, single){
+  var h='', i, k, ids=[], none=[], c, o, P=yrPoints(b, y), hasDeb=false;
+  if(B){
+    for(k in B.cards){ if(B.cards.hasOwnProperty(k)) ids.push(k); }
+    ids.sort(function(p,q){ return B.cards[q].spend-B.cards[p].spend; });
+    h += '<table class="tbl ytbl"><tr class="yhd"><th>卡別</th><th class="r">刷卡額</th><th class="r">其中年費</th><th class="r">扣掉年費後</th>'
+      +  '<th class="r">退款</th><th class="r">現金回饋</th><th class="r">點數折抵</th></tr>';
+    for(i=0;i<ids.length;i++){
+      c=byId(S.cards, ids[i]);
+      if(c && c.deb) hasDeb=true;
+      h += '<tr><td>'+esc(c ? c.name : '（已刪卡）')+(c && c.last4 ? ' <span class="num mut2">•'+esc(c.last4)+'</span>' : '')+'</td>'+yrCells(B.cards[ids[i]])+'</tr>';
+    }
+    if(ids.length>1) h += '<tr class="ytot"><td>小計</td>'+yrCells(B.sum)+'</tr>';
+    h += '</table>';
+    o=B.sum;
+    if(o.fees.length){
+      k=[];
+      for(i=0;i<o.fees.length;i++) k.push(esc(String(o.fees[i].d||'').slice(5).replace('-','/')+' '+o.fees[i].m)+' '+money(o.fees[i].a));
+      h += '<div class="mut2" style="margin-top:6px">年費：'+k.join('；')+'</div>';
+    }
+    if(o.ptRef.length){
+      k=[];
+      for(i=0;i<o.ptRef.length;i++) k.push(esc(o.ptRef[i].m)+' '+money(o.ptRef[i].a));
+      h += '<div class="mut2" style="margin-top:6px;color:var(--amber)">退款裡有看起來是點數折抵的：'+k.join('；')+'</div>';
+    }
+  }else h += '<div class="mut2" style="padding:8px 0">這一年沒有明細。</div>';
+  if(single){
+    for(i=0;i<S.cards.length;i++){
+      c=S.cards[i];
+      if(bankKey(c)===b && !(B && B.cards[c.id])) none.push(esc(c.name));
+    }
+    if(none.length) h += '<div class="mut2" style="margin-top:6px">這一年沒有明細的卡：'+none.join('、')+'</div>';
+  }
+  if(P.length){
+    var adj=false, yw=(y===today().getFullYear() ? '今年' : '當年');
+    for(i=0;i<P.length;i++) if(P[i].adj) adj=true;
+    h += '<div class="yblk"><div class="flab">紅利點數（整家銀行共用，依帳單月）</div><table class="tbl ypt"><tr><th>項目</th><th class="r">'+yw+'累積</th>'
+      +  (adj?'<th class="r">其他增減</th>':'')+'<th class="r">'+yw+'使用</th><th class="r">餘額</th></tr>';
+    for(i=0;i<P.length;i++)
+      h += '<tr><td>'+esc(P[i].name)+(P[i].ok?'':' <span style="color:var(--amber)" title="有一期的上期＋新增－使用對不上結餘">?</span>')+'</td>'
+        +  '<td class="num r">'+ptNum(P[i].add)+'</td>'+(adj?'<td class="num r">'+ptNum(P[i].adj)+'</td>':'')
+        +  '<td class="num r">'+ptNum(P[i].used)+'</td><td class="num r"><b>'+ptNum(P[i].bal)+'</b>'+esc(P[i].unit)
+        +  '<div class="mut2">'+esc(P[i].cyc.replace('-','/'))+'</div></td></tr>';
+    h += '</table></div>';
+  }else if(single) h += '<div class="yblk mut2">這一年沒有這家銀行的紅利點數資料。</div>';
+  if(recon) h += yrReconHTML(b, recon, single);
+  else if(single) h += '<div class="yblk mut2">這一年沒有可以對帳的帳單。</div>';
+  if(hasDeb) h += '<div class="mut2" style="margin-top:6px">簽帳金融卡直接從存款扣款，沒有應繳帳單，不列入對帳。</div>';
+  return sec(esc(yrBankName(b)), '<div class="card tcard" style="padding-bottom:12px" data-bank="'+esc(b)+'">'+h+'</div>');
+}
+function vYear(){
+  if(!S.txns.length && !S.cards.length) return emptyState();
+  var t=today(), years={}, yl=[], bs={}, bl=[], h, i, k, b, y;
+  if(!YRV.y) YRV.y=t.getFullYear();
+  y=YRV.y;
+  years[t.getFullYear()]=1; years[y]=1;
+  for(i=0;i<S.txns.length;i++){
+    k=String((YRV.byDate ? S.txns[i].d : S.txns[i].cyc)||'').slice(0,4);
+    if(/^\d{4}$/.test(k)) years[k]=1;
+  }
+  for(k in years){ if(years.hasOwnProperty(k)) yl.push(k); }
+  yl.sort(function(p,q){ return q-p; });
+  for(i=0;i<S.cards.length;i++) bs[bankKey(S.cards[i])]=1;
+  for(k in bs){ if(bs.hasOwnProperty(k)) bl.push(k); }
+  bl.sort();
+  if(YRV.bank && !bs[YRV.bank]) YRV.bank='';
+
+  h = '<div class="afilt"><div class="chips">';
+  for(i=0;i<yl.length;i++)
+    h += '<button class="chip'+(String(y)===yl[i]?' on':'')+'" onclick="YRV.y='+yl[i]+';render()">'+yl[i]+'</button>';
+  h += '</div><select class="ysel" id="yrBank" aria-label="銀行" onchange="setYrBank(this.value)"><option value="">全部銀行</option>';
+  for(i=0;i<bl.length;i++) h += '<option value="'+esc(bl[i])+'"'+(YRV.bank===bl[i]?' selected':'')+'>'+esc(yrBankName(bl[i]))+'</option>';
+  h += '</select><div class="seg">'
+    +  '<button class="'+(YRV.byDate?'':'on')+'" onclick="YRV.byDate=false;render()">依帳單月</button>'
+    +  '<button class="'+(YRV.byDate?'on':'')+'" onclick="YRV.byDate=true;render()">依交易日期</button></div></div>'
+    +  '<div class="mut2 anote">'+(YRV.byDate
+        ? '用實際交易日分年度。紅利點數和對帳只有帳單月的資料，仍然依帳單月。'
+        : '每筆算在它所屬帳單標示的月份，跨年的消費會跟著帳單走。')+'</div>';
+  var R=yrStats(y, YRV.bank, YRV.byDate), C=yrRecons(y), a=R.all;
+  if(R.noCyc) h += '<div class="mut2 anote">另有 '+R.noCyc+' 筆手動記帳沒有帳單月，切到「依交易日期」才會算進來。</div>';
+  h = '<section class="sec">'+h+'</section>';
+
+  var L=[['其中年費',a.fee],['扣掉年費後',a.spend-a.fee],['退款',a.refund],['現金回饋',a.rebate],['點數折抵',a.pt],['明細加總',a.total]], g='';
+  for(i=0;i<L.length;i++) g += '<div><span class="k">'+L[i][0]+'</span><span class="v num">'+money(L[i][1])+'</span></div>';
+  h += sec('', '<div class="hero" id="yrHero"><div class="lab">'+y+' 年刷卡額 · '+esc(YRV.bank ? yrBankName(YRV.bank) : '全部銀行')+'</div>'
+    +  '<div class="big num" style="color:var(--brass)"><small>NT$</small>'+money(a.spend)+'</div>'
+    +  '<div class="legend" style="margin-top:8px"><span>'+a.n+' 筆明細</span></div>'
+    +  '<div class="stat3 an-breakdown" style="margin-top:10px">'+g+'</div></div>');
+
+  var show=[], single=!!YRV.bank;
+  if(single) show=[YRV.bank];
+  else{
+    for(i=0;i<bl.length;i++) if(R.banks[bl[i]] || C[bl[i]] || yrPoints(bl[i], y).length) show.push(bl[i]);
+    show.sort(function(p,q){ return (R.banks[q]?R.banks[q].sum.spend:0)-(R.banks[p]?R.banks[p].sum.spend:0) || (p<q?-1:1); });
+    if(R.banks['?']) show.push('?');
+  }
+  for(i=0;i<show.length;i++){ b=show[i]; h += yrBankHTML(b, R.banks[b], C[b], y, single); }
+  if(!show.length) h += '<div class="empty"><p>'+y+' 年沒有資料。</p></div>';
+  return h + '<div class="mut2 note">年費是摘要含「年費」的消費；年費減免算在退款。點數折抵是用點數或紅利換的折抵，不算現金回饋。差額＝明細加總－本期應繳。'
+    + '本期應繳是匯入帳單時存下的金額，在帳單頁改過就用改過的。這一頁只讀資料，不會改任何內容。</div>';
 }
 
 /* 分析頁的紅利點數：每家銀行一列，點開看每期變化 */
