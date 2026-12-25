@@ -259,13 +259,15 @@ textarea{min-height:96px;resize:vertical;line-height:1.5}
 body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
 #sh{position:fixed;left:0;right:0;bottom:0;z-index:51;background:var(--slab);border-radius:20px 20px 0 0;
   border-top:1px solid var(--line);max-height:92vh;overflow-y:auto;overscroll-behavior:contain;
+  /* iPhone 主畫面 App：vh 含狀態列，但 bottom:0 可能停在螢幕底部上方一段，只用 vh 會讓頂端鑽到狀態列底下 */
+  max-height:min(92vh, calc(100% - var(--st) - 28px), calc(100vh - var(--st) * 2 - 28px));
   transform:translateY(102%);
   transition:transform .26s cubic-bezier(.2,.8,.2,1);padding:8px 15px calc(22px + var(--sb));
   -webkit-overflow-scrolling:touch}
 #sh.on{transform:translateY(0)}
 #sh .grip{width:38px;height:4px;border-radius:2px;background:#334052;margin:6px auto 12px}
-#sh .shx{position:-webkit-sticky;position:sticky;top:0;float:right;z-index:2;width:32px;height:32px;margin:-4px -4px 6px 10px;
-  border-radius:9px;background:var(--slab2);border:1px solid var(--line);color:var(--dim);font-size:14px}
+#sh .shx{position:-webkit-sticky;position:sticky;top:0;float:right;z-index:2;width:44px;height:44px;margin:-4px 4px 6px 12px;
+  border-radius:12px;background:var(--slab2);border:1px solid var(--line);color:var(--txt);font-size:17px}
 #sh h3{margin:0 0 4px;font-size:18px;font-weight:800;line-height:1.35}
 
 #toast{position:fixed;left:50%;bottom:calc(84px + var(--sb));transform:translate(-50%,14px);z-index:60;
@@ -347,7 +349,8 @@ body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
   .tbl{font-size:13.5px}
   #sh{top:0;bottom:0;left:auto;right:0;width:560px;max-width:100%;max-height:none;margin:0;
     border-radius:0;border-top:0;border-left:1px solid var(--line);transform:translateX(102%);
-    padding:20px 26px 32px}
+    padding:calc(20px + var(--st)) 26px 32px}
+  #sh .shx{top:var(--st);width:36px;height:36px;margin:-4px -4px 6px 10px;border-radius:9px;font-size:14px}
   #sh.on{transform:translateX(0)}
   #sh .grip{display:none}
   #toast{bottom:28px;left:calc(50% + var(--side) / 2)}
@@ -468,6 +471,9 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
 /* 年度統計：電腦是表格，手機每張卡一塊、數字排兩欄 */
 .ysel{width:auto;min-width:190px;padding:8px 12px}
 .ytot td,.ytbl .ynet{font-weight:700}
+.yrow{cursor:pointer}
+.yrow button{font:inherit;color:var(--brass);padding:4px 10px 4px 0;margin:-4px 0}
+.yrow button:after{content:" ›";color:var(--dim2)}
 .yblk{margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
 .yblk .flab{width:auto;text-align:left;margin-bottom:4px}
 @media (max-width:599.98px){
@@ -553,6 +559,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.35：手機彈出視窗不再鑽到狀態列底下，關閉鈕加大並離開螢幕邊緣；年度統計的對帳可點月份看當期帳單明細。
    v3.34：年度統計對帳：退款先抵掉上期帳單造成的差額，也標成已知原因。
    v3.33：年度統計：年費扣掉年費回饋後再顯示（聯邦理財型無限卡），並依收費後 12 期提醒回饋夠不夠抵年費；
           1 點抵 1 元的點數折抵改列現金回饋；好市多會員年費不算信用卡年費，改在富邦跟好多金比；點數折抵造成的差額標成已知原因。
@@ -588,7 +595,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.34';
+var APP_VER = 'v3.35';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -3307,7 +3314,7 @@ function yrRecons(y){
       if(!D[ym1]) D[ym1]=yrDue(ym1);
       due=D[ym1][b]; x=T[b][ym1];
       if(due===undefined && !x) continue;
-      r={m:m, due:due, sum:x?Math.round(x.s):0, n:x?x.n:0, pt:x?x.pt:0, cr:x?x.cr:{}, why:'', ok:false};      /* ok＝差額的原因已知 */
+      r={m:m, ym:ym1, due:due, sum:x?Math.round(x.s):0, n:x?x.n:0, pt:x?x.pt:0, cr:x?x.cr:{}, why:'', ok:false};      /* ok＝差額的原因已知 */
       r.diff = due===undefined ? null : r.sum-Math.round(due);
       if(r.diff) cnt[r.diff]=(cnt[r.diff]||0)+1;
       rows.push(r);
@@ -3376,11 +3383,12 @@ function yrReconHTML(b, rows, single){
     + (nd ? '<span class="num" style="color:var('+(nu?'--amber':'--dim')+')">'+(sf ? '明細'+(sf>0?'多 ':'少 ')+money(Math.abs(sf)) : '一多一少，合計相同')+'</span>' : '<span style="color:var(--mint)">✓</span>')
     + '<span class="chev">'+(open?'▾':'▸')+'</span></button>';
   if(open){
+    h += '<div class="mut2" style="margin:2px 0 6px">點月份可以看那一期的帳單明細。</div>';
     if(nd) h += '<div class="mut2" style="margin:2px 0 6px;line-height:1.6">差額＝匯入的明細加總－帳單印的本期應繳，只是核對用，不是欠款。正數多半是帳單上有折抵沒存成明細；負數是應繳裡有明細沒有的金額。</div>';
     h += '<table class="tbl yrec"><tr><th>帳單月</th><th class="r">本期應繳</th><th class="r">明細加總</th><th class="r">差額</th></tr>';
     for(i=0;i<rows.length;i++){
       r=rows[i];
-      h += '<tr><td class="num">'+(r.m+1)+'月</td><td class="num r">'+(r.due===undefined?'—':money(r.due))+'</td>'
+      h += '<tr class="yrow" onclick="yrBillSheet(\''+jsq(b)+'\','+YRV.y+','+r.m+')"><td class="num"><button title="看這期帳單明細">'+(r.m+1)+'月</button></td><td class="num r">'+(r.due===undefined?'—':money(r.due))+'</td>'
         +  '<td class="num r">'+money(r.sum)+'</td><td class="num r" style="color:'
         +  (r.diff===null ? 'var(--dim2)">—' : (r.diff ? 'var('+(r.ok?'--dim':'--amber')+')">'+money(r.diff) : 'var(--mint)">✓'))+'</td></tr>';
     }
@@ -3390,6 +3398,34 @@ function yrReconHTML(b, rows, single){
       h += '<div class="mut2" style="margin-top:6px;line-height:1.6"><b style="color:var(--dim)">'+W[wl[i]].join('、')+'</b>：'+esc(wl[i])+'</div>';
   }
   return '<div class="yblk">'+h+'</div>';
+}
+/* 點對帳的月份：那一期的帳單明細。直接用對帳那一列的結帳月和金額，跟表格一定一致
+   （玉山標示月和結帳月差一個月、停用的卡、同一家分開結帳的卡都包含在內） */
+function yrBillSheet(b, y, m){
+  var rows=yrRecons(y)[b]||[], r=null, i, t, c, M=perMap(), CM={}, ts=[], gs, g=null, h;
+  for(i=0;i<rows.length;i++) if(rows[i].m===m) r=rows[i];
+  if(!r) return;
+  for(i=0;i<S.cards.length;i++) CM[S.cards[i].id]=S.cards[i];
+  for(i=0;i<S.txns.length;i++){
+    t=S.txns[i]; c=CM[t.cid];
+    if(c && !c.deb && bankKey(c)===b && M[t.id]===r.ym) ts.push(t);
+  }
+  ts.sort(function(p,q){ return p.d<q.d ? 1 : (p.d>q.d ? -1 : 0); });
+  gs=billGroups(cycRef(r.ym)).filter(function(q){ return (q.code||q.key)===b; });
+  if(gs.length===1) g=gs[0];
+  h='<h3>'+esc(yrBankName(b))+'　<span class="mut2" style="font-size:13px;font-weight:500">'+y+' 年 '+(m+1)+' 月帳單</span></h3>'
+    + (g ? '<div class="mut2">結帳 '+ds(g.lc)+'　·　截止 '+ds(g.dueDate)+'</div>' : '')
+    + '<div class="card" style="margin-top:12px;clear:both"><div class="ln"><span>本期應繳</span><span class="num" style="font-size:18px;font-weight:800">'
+    + (r.due===undefined ? '—' : money(r.due))+'</span></div>'
+    + '<div class="ln" style="margin-top:6px"><span class="mut2">明細 '+ts.length+' 筆合計</span><span class="num mut2">'+money(r.sum)+'</span></div>'
+    + (r.diff ? '<div class="ln" style="margin-top:6px"><span class="mut2">差額</span><span class="num" style="color:var('+(r.ok?'--dim':'--amber')+')">'+money(r.diff)+'</span></div>' : '')
+    + (r.why ? '<div class="mut2" style="margin-top:8px;line-height:1.6">'+esc(r.why)+'</div>' : '')+'</div>';
+  if(ts.length){
+    h += '<div style="margin-top:12px">';
+    for(i=0;i<ts.length;i++) h += txRow(ts[i]);
+    h += '</div>';
+  }else h += '<div class="empty" style="margin-top:12px"><p>這一期沒有匯入的明細。</p></div>';
+  openSheet(h+'<div class="brow" style="margin-top:12px"><button class="btn sm ghost" onclick="closeSheet()">關閉</button></div>');
 }
 function yrFeeLine(t){ return esc(String(t.d||'').slice(5).replace('-','/')+' '+t.m); }
 function yrBankHTML(b, B, recon, y, single){
