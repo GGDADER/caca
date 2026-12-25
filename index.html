@@ -553,6 +553,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.34：年度統計對帳：退款先抵掉上期帳單造成的差額，也標成已知原因。
    v3.33：年度統計：年費扣掉年費回饋後再顯示（聯邦理財型無限卡），並依收費後 12 期提醒回饋夠不夠抵年費；
           1 點抵 1 元的點數折抵改列現金回饋；好市多會員年費不算信用卡年費，改在富邦跟好多金比；點數折抵造成的差額標成已知原因。
    v3.32：年度統計的大字改成明細加總（扣掉退款、回饋、折抵後的淨額），各卡也列出；收了又減免的年費互相抵掉，
@@ -587,7 +588,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.33';
+var APP_VER = 'v3.34';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -3292,9 +3293,9 @@ function yrRecons(y){
     t=S.txns[i]; c=CM[t.cid]; k=M[t.id];
     if(!c || c.deb || !k) continue;
     b=bankKey(c); lab=String(t.cyc||'').slice(0,7);
-    if(!T[b][k]) T[b][k]={s:0, n:0, pt:0};
+    if(!T[b][k]) T[b][k]={s:0, n:0, pt:0, cr:{}};
     T[b][k].s+=Number(t.a)||0; T[b][k].n++;
-    if((Number(t.a)||0)<0 && yrIsPt(t)) T[b][k].pt-=Number(t.a);
+    if((Number(t.a)||0)<0){ T[b][k].cr[-Math.round(t.a)]=1; if(yrIsPt(t)) T[b][k].pt-=Number(t.a); }
     if(/^\d{4}-\d{2}$/.test(lab)){ x=ymDiff(k, lab); V[b][x]=(V[b][x]||0)+1; }
   }
   for(b in T){
@@ -3306,7 +3307,7 @@ function yrRecons(y){
       if(!D[ym1]) D[ym1]=yrDue(ym1);
       due=D[ym1][b]; x=T[b][ym1];
       if(due===undefined && !x) continue;
-      r={m:m, due:due, sum:x?Math.round(x.s):0, n:x?x.n:0, pt:x?x.pt:0, why:'', ok:false};      /* ok＝差額的原因已知 */
+      r={m:m, due:due, sum:x?Math.round(x.s):0, n:x?x.n:0, pt:x?x.pt:0, cr:x?x.cr:{}, why:'', ok:false};      /* ok＝差額的原因已知 */
       r.diff = due===undefined ? null : r.sum-Math.round(due);
       if(r.diff) cnt[r.diff]=(cnt[r.diff]||0)+1;
       rows.push(r);
@@ -3326,6 +3327,10 @@ function yrRecons(y){
       else if(r.diff<0 && -r.diff<=r.pt){
         r.ok=true;
         r.why='這期有點數折抵。折抵先抵掉上期帳單，銀行自動扣繳就少扣，沒扣到的併進這期應繳，所以應繳比較多；不是漏帳，也不用補繳。';
+      }
+      else if(r.diff<0 && r.cr[-r.diff]){            /* 退款要剛好同金額才算，避免大額退款蓋掉真的漏帳 */
+        r.ok=true;
+        r.why='這期有一筆同金額的退款，先抵掉上期帳單，不會再從這期應繳扣一次，所以應繳比較多；不是漏帳，也不用補繳。';
       }
       else if(r.diff>0) r.why='原因未確認（明細比應繳多）。';
       else r.why='明細比應繳少：常見是上期帳單先被點數或退款抵掉一部分，銀行少扣的錢併進這期應繳；也可能有消費沒匯入，要對照帳單。';
