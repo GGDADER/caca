@@ -566,6 +566,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.38：年度統計：帳單印成退款的 1 點抵 1 元折抵（匯豐 Live+ 回饋金）改列現金回饋，也算進現金回饋率。
    v3.37：年度統計的年費、退款、現金回饋、點數折抵可以點開看逐筆明細；新增現金回饋率（現金回饋 ÷ 扣掉退款後的刷卡額）。
    v3.36：對帳差額剛好等於退款時，說明寫退款，不再寫成點數折抵。
    v3.35：手機彈出視窗不再鑽到狀態列底下，關閉鈕加大並離開螢幕邊緣；年度統計的對帳可點月份看當期帳單明細。
@@ -604,7 +605,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.37';
+var APP_VER = 'v3.38';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -3121,7 +3122,9 @@ function yrIsBack(t){ return (Number(t.a)||0)<0 && /年費回饋/.test(t.m||'');
 function yrBucket(t, b){
   var k=t.kind;
   if(k!=='消費' && k!=='回饋' && k!=='退款') k = (Number(t.a)||0)>=0 ? '消費' : '退款';      /* 手動記帳沒有種類 */
-  return k==='消費' ? 'spend' : (k==='退款' ? 'refund' : (yrIsPt(t) && YR_PT_NOT1[b] ? 'pt' : 'rebate'));
+  if(k==='消費') return 'spend';
+  if(yrIsPt(t)) return YR_PT_NOT1[b] ? 'pt' : 'rebate';      /* 帳單印成退款的點數折抵（匯豐）也是回饋 */
+  return k==='退款' ? 'refund' : 'rebate';
 }
 function yrAdd(o, t, b){
   var a=Number(t.a)||0, k=yrBucket(t, b);
@@ -3132,7 +3135,7 @@ function yrAdd(o, t, b){
   if(k==='spend'){
     if(yrIsFee(t)){ o.fee+=a; o.fees.push(t); }
     else o.buy+=a;
-  }else if(k==='refund' && yrIsPt(t)) o.ptRef.push(t);
+  }else if(t.kind==='退款' && yrIsPt(t)) o.ptRef.push(t);      /* 只用來註明：明細上的種類是退款 */
 }
 /* 收了又減免的年費：每筆減免（負數、摘要含「年費」）配一筆同一家銀行、6 期內先收的年費，回 [{f:年費, w:減免, a:抵掉的金額}]。
    同金額、同一張卡的優先，再來是最近收的；不同卡的要同金額才配（有的帳單減免列沒印卡號）。
@@ -3457,13 +3460,13 @@ function yrPartSheet(k){
   }
   if(k==='rate'){
     d=a.spend+a.refund;
-    for(i=0;i<a.ptRef.length;i++) ref-=Number(a.ptRef[i].a)||0;
+    for(i=0;i<a.ptRef.length;i++) if(!YR_PT_NOT1[CM[a.ptRef[i].cid] ? bankKey(CM[a.ptRef[i].cid]) : '?']) ref-=Number(a.ptRef[i].a)||0;
     h = '<div class="card" style="margin-top:12px;clear:both">'+ln('刷卡額', money(a.spend))+ln('退款', money(a.refund))
       + '<div class="ln" style="margin-top:6px"><span>扣掉退款後的刷卡額</span><span class="num"><b>'+money(d)+'</b></span></div>'
       + '<div class="ln" style="margin-top:6px"><span>現金回饋</span><span class="num"><b>'+money(-a.rebate)+'</b></span></div></div>'
       + '<div class="mut2" style="margin-top:12px;line-height:1.7">現金回饋率＝現金回饋 ÷ 扣掉退款後的刷卡額。只算帳單上已經入帳或折抵的回饋，還沒折抵的點數不算。'
       + (a.back ? '<br>年費回饋 '+money(a.back)+' 已經從年費扣掉，不算在這裡的現金回饋。' : '')
-      + (ref ? '<br>退款欄裡還有回饋金折抵 '+money(ref)+'（帳單印成退款），沒有算進來；如果也當成回饋，會是 '+yrRateText(d+ref>0 ? (ref-a.rebate)/(d+ref)*100 : null)+'。' : '')+'</div>';
+      + (ref ? '<br>包含帳單印成退款的回饋金折抵 '+money(ref)+'。' : '')+'</div>';
   }else if(k==='fee'){
     var f='', fs=0, bk='', w='', ws=0;
     a.fees.sort(late);
@@ -3533,7 +3536,7 @@ function yrBankHTML(b, B, recon, y, single){
     if(o.ptRef.length){
       k=[];
       for(i=0;i<o.ptRef.length;i++) k.push(esc(o.ptRef[i].m)+' '+money(o.ptRef[i].a));
-      h += '<div class="mut2" style="margin-top:6px">退款裡屬於回饋金／點數折抵的：'+k.join('；')+'</div>';
+      h += '<div class="mut2" style="margin-top:6px">帳單印成退款、這裡算點數折抵或回饋的：'+k.join('；')+'</div>';
     }
   }else h += '<div class="mut2" style="padding:8px 0">這一年沒有明細。</div>';
   if(single){
