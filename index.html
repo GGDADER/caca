@@ -566,6 +566,9 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.12：卡片頁依銀行分組時，各家底下直接看得到紅利點數
    v3.13：帳單頁不再列「沒帳單而且推估是 0」的銀行
    v3.14：帳單卡片可以點開看那一期的消費明細；即將到期不再列 0 元帳單
+   v3.39：只繳一部分不再算已繳，剩下的繼續提醒；匯入備份連應繳金額、點數一起還原，也救得回誤刪的資料；刪卡時繳款紀錄轉給同一家的卡；
+          應繳欄空白不能存；總覽提醒明細和應繳對不上；兩台改同一筆的不同欄位都會留；調整額度整家一起改；提醒天數可填 0。
+          需要 Code.gs v3.28（舊後端也能用，但誤刪的資料救不回來）。
    v3.38：年度統計：帳單印成退款的 1 點抵 1 元折抵（匯豐 Live+ 回饋金）改列現金回饋，也算進現金回饋率。
    v3.37：年度統計的年費、退款、現金回饋、點數折抵可以點開看逐筆明細；新增現金回饋率（現金回饋 ÷ 扣掉退款後的刷卡額）。
    v3.36：對帳差額剛好等於退款時，說明寫退款，不再寫成點數折抵。
@@ -605,7 +608,7 @@ input::placeholder,textarea::placeholder{color:#5d6a7e}
    v3.15：帳單標出期別；繳款紀錄改顯示銀行、可點開看那期明細；
           修好「結帳日一改，已繳的帳單又變回未繳」導致的重複繳款
    ================================================================== */
-var APP_VER = 'v3.38';
+var APP_VER = 'v3.39';
 var KEY = 'CARDDESK_V1';
 
 var CATS = [
@@ -738,6 +741,8 @@ function numVal(id, dflt){
   if(v==='' || isNaN(Number(v))) return dflt||0;
   return Number(v);
 }
+/* 欄位裡有沒有填出一個數字（空白、只有符號都不算） */
+function hasNum(id){ var e=$(id); return !!e && /[0-9]/.test(String(e.value||'')); }
 /* 額度一律以「元」儲存，只有輸入與顯示換算成「萬」 */
 function wan(n){
   if(S.cfg.privacy) return '••萬';
@@ -1318,8 +1323,12 @@ function unbilled(c){ return sumRange(c.id, lastClose(c), today()); }
 
 function cycKey(c){ return ds(lastClose(c)); }
 function isPaid(c){
-  var k = cycKey(c);
-  for(var i=0;i<S.pays.length;i++){ if(S.pays[i].cid===c.id && S.pays[i].cyc===k) return S.pays[i]; }
+  var k = cycKey(c), i, g;
+  for(i=0;i<S.pays.length;i++){
+    if(S.pays[i].cid!==c.id || S.pays[i].cyc!==k) continue;
+    g=groupOfCard(c.id);
+    return (g && !g.paid) ? null : S.pays[i];       /* 只繳了一部分不算已繳（v3.39） */
+  }
   return null;
 }
 
@@ -1332,7 +1341,20 @@ function isPaid(c){
    繳款卻在校準日之後（照扣），繳的比刷的多就變負數，可用額度比額度還多。
    手動校準還是可以用，但只在「金額不是 0、而且校準日在這期結帳之後」才算數 —— 代表剛從銀行 App 抄過，
    比帳單新。銀行 App 的已用額度是整個歸戶，所以校準以同一份帳單（同一家銀行）為單位。 */
+/* 卡片顏色只收色碼：匯入別人動過手腳的備份時，才不會把網頁碼塞進畫面（v3.39） */
+function colOf(v){ return /^#[0-9a-fA-F]{3,8}$/.test(String(v||'')) ? String(v) : ''; }
 var UMAP = null;                 /* 這一輪畫面的額度計算結果；資料一變（save）或重畫（render）就清掉 */
+/* 兩台裝置都按了「標記已繳」：同一期有兩筆一樣的金額，而且合計比應繳多（v3.39） */
+function dupPay(g){
+  var seen={}, i, j, p, k;
+  if(!(g.amt > 0) || Math.round(g.paidSum) <= Math.round(g.amt)) return false;
+  for(i=0;i<S.pays.length;i++){
+    p=S.pays[i]; k=String(Math.round(Number(p.a)||0));
+    if(k==='0' || !sameCyc(p.cyc, g.cyc)) continue;
+    for(j=0;j<g.cards.length;j++) if(g.cards[j].id===p.cid){ if(seen[k]) return true; seen[k]=1; break; }
+  }
+  return false;
+}
 function paidSumG(g){
   var s=0, i, j;
   for(i=0;i<S.pays.length;i++){
@@ -1342,8 +1364,10 @@ function paidSumG(g){
   }
   return s;
 }
-/* 自動扣款、還沒記繳款、已經過了截止日：當作銀行已經扣走了 */
-function autoDone(g){ return !!(g.auto && !(g.paidSum > 0) && g.dd < 0 && g.amt > 0); }
+/* 自動扣款、還沒繳清、已經過了截止日：當作銀行已經扣走了 */
+function autoDone(g){ return !!(g.auto && !g.paid && g.dd < 0 && g.amt > 0); }
+/* 提醒天數可以填 0（只在截止當天提醒）；沒填才用 3（v3.39） */
+function remindDays(){ var v=S.cfg.remindDays, n=Number(v); return (v===undefined || v===null || v==='' || isNaN(n)) ? 3 : n; }
 function billUnpaid(g){ return g.amt > 0 && !g.paid && !autoDone(g); }
 function calibCard(g){
   var best=null, bt=0, i;
@@ -1427,9 +1451,9 @@ function pools(){
     if(c.code){
       var k='s:'+c.code; if(seen[k]) continue; seen[k]=1;
       var P=poolOf(c);
-      out.push({limit:P.limit, used:P.used, name:(bankName(c.code)||c.code), color:c.color});
+      out.push({limit:P.limit, used:P.used, name:(bankName(c.code)||c.code), color:colOf(c.color)});
     }else{
-      out.push({limit:Number(c.limit)||0, used:usedOf(c), name:c.name, color:c.color});
+      out.push({limit:Number(c.limit)||0, used:usedOf(c), name:c.name, color:colOf(c.color)});
     }
   }
   return out;
@@ -1514,6 +1538,11 @@ function billGroups(ref){
     g.amt  = g.hasOvr ? ov : g.est;
     g.paid = paidOfG(g);
     g.paidSum = paidSumG(g);
+    /* 有帳單金額時要繳滿才算已繳，只繳一部分的留在待繳、剩下的繼續提醒（v3.39）。
+       帳單還沒匯入時金額是推估的，照舊有繳款就算；0 元的繳款紀錄（按已繳時不知道金額）也照舊。
+       只看目前這期：以前的期別沒繳滿的部分已經併進下一期帳單，不再算一次。後端 billGroups_ 同一套。 */
+    if(g.paid && g.hasOvr && g.paidSum > 0 && g.cyc === ds(lastClose(p)) && Math.round(g.paidSum) < Math.round(g.amt)) g.paid = null;
+    g.left = g.paid ? 0 : Math.max(0, g.amt - g.paidSum);
     /* 自動扣款是整個歸戶一起扣的：同一家銀行只要有一張卡設了，整份帳單都會扣。
        以前要求每一張都勾才算，同一家 5 張卡只勾 1 張就不算，跟分析頁對不起來。 */
     g.auto = false;
@@ -1739,6 +1768,30 @@ function missAlert(){
     + '先在電腦執行一次匯入；還是沒有，就到 Gmail 看有沒有收到這期帳單（有收到卻沒進來，匯入紀錄會寫原因，例如 PDF 密碼換了）。</div>'
     + h + '</div>');
 }
+/* 這期帳單的明細加總跟應繳對不上（可能漏讀或讀錯），而且不是年度對帳認得的原因 → 總覽提醒（v3.39）。
+   以前只寫在電腦的紀錄檔，要自己翻帳單頁才會發現。只看各家目前這期，下一期進來就換掉。 */
+function gapAlert(){
+  var gs=billGroups(), Y={}, h='', n=0, i, j, g, ts, sum, ym1, b, rs, r, y;
+  for(i=0;i<gs.length;i++){
+    g=gs[i]; if(!g.hasOvr || !g.code) continue;
+    ts=billTxns(g, null); sum=0;
+    for(j=0;j<ts.length;j++) sum+=Number(ts[j].a)||0;
+    if(Math.round(sum)===Math.round(g.amt)) continue;
+    ym1=ymOf(g.lc); b=bankKey(g.primary); r=null;
+    for(y=Number(ym1.slice(0,4))-1; y<=Number(ym1.slice(0,4)) && !r; y++){
+      if(!Y[y]) Y[y]=yrRecons(y);
+      rs=Y[y][b]||[];
+      for(j=0;j<rs.length;j++) if(rs[j].ym===ym1) r=rs[j];
+    }
+    if(!r || !r.diff || r.ok) continue;
+    n++;
+    h += '<div class="mrow"><div class="mt"><b>'+esc(g.label)+'</b><div class="mut2">'+esc(cycLabel(g.cyc))+' 期　應繳 '+money(g.amt)
+      +  (ts.length ? '，明細加起來 '+money(sum)+'，差 '+money(g.amt-sum) : '，但沒有明細')+'</div></div>'
+      +  '<div class="brow"><button class="btn sm ghost" onclick="billSheet(\''+jsq(g.key)+'\')">看明細</button></div></div>';
+  }
+  return n ? sec('', '<div class="card" id="gapcard" style="border-color:var(--amber)"><div style="color:var(--amber);font-weight:700">'+n+' 家這期的明細和應繳對不上</div>'
+    + '<div class="mut2" style="margin:6px 0 2px;line-height:1.7">應繳以帳單為準、照繳就好；但可能有消費沒讀到，請拿銀行的帳單核對一次。</div>'+h+'</div>') : '';
+}
 function missZero(gk){
   var g=gByKey(gk); if(!g) return;
   if(!confirm(g.label+' '+cycLabel(g.cyc)+' 期記為「沒有帳單」（0 元）？\n帳單之後真的進來，會換成帳單上的金額。')) return;
@@ -1800,7 +1853,7 @@ function vOverview(){
 
   /* 待繳帳單 */
   var ups = upcoming(), upSum = 0;
-  for(i=0;i<ups.length;i++) upSum += ups[i].amt;
+  for(i=0;i<ups.length;i++) upSum += ups[i].left;
   if(!ups.length){
     h = '<div class="card mut">目前沒有待繳帳單。</div>';
   }else{
@@ -1841,7 +1894,8 @@ function vOverview(){
   }
   B.run = runAlert();
   B.miss = missAlert();
-  return lay(B, ['run','miss','hero','bank','up','cat','adj'], [['hero','up','cat'],['bank','adj']], 'c75', ['run','miss']);
+  B.gap = gapAlert();
+  return lay(B, ['run','miss','gap','hero','bank','up','cat','adj'], [['hero','up','cat'],['bank','adj']], 'c75', ['run','miss','gap']);
 }
 function emptyState(){
   return '<div class="empty"><div class="g">▤</div>'
@@ -1987,7 +2041,7 @@ function cardListHTML(){
 }
 function cardRow(c, i, full){
   var P=poolOf(c), lim=P.limit, u=P.used, p = lim>0 ? u/lim*100 : 0, mine=usedOf(c);
-  var col = c.color || PALETTE[i%PALETTE.length];
+  var col = colOf(c.color) || PALETTE[i%PALETTE.length];
   var lc=lastClose(c), nc=nextClose(c), du=dueOf(c,lc), t=today();
   var ub=unbilled(c), st=stmtAmount(c), paid=isPaid(c);
 
@@ -2053,6 +2107,7 @@ function vAdd(){
     + '<div id="a_clist">'+cardPickHTML()+'</div>'
     + '<div class="g2"><div><label for="a_d">日期</label><input id="a_d" type="date" value="'+esc(DRAFT.d)+'" onchange="DRAFT.d=this.value"></div>'
     + '<div><label for="a_inst">分期（0＝不分期）</label><input id="a_inst" type="text" inputmode="numeric" placeholder="0" value="'+esc(DRAFT.inst||'')+'" oninput="DRAFT.inst=this.value"></div></div>'
+    + '<div class="mut2">分期只是標記，填的金額會全部算在這一期；要照期數算，請填每期金額。</div>'
     + '<label for="a_m">商店</label><input id="a_m" placeholder="例：全家 / UBER EATS" value="'+esc(DRAFT.m||'')+'" oninput="DRAFT.m=this.value">'
     + '<label>分類</label><div class="chips" id="a_cats">'+catChips(DRAFT.cat, 'pickCat')+'</div>'
     + '<label for="a_n">備註</label><input id="a_n" placeholder="選填" value="'+esc(DRAFT.n||'')+'" oninput="DRAFT.n=this.value">'
@@ -2261,7 +2316,7 @@ function billBodyHTML(){
     var unpaid=0, autoN=0, tot=0;
     for(i=0;i<list.length;i++){
       var g=list[i];
-      if(billUnpaid(g)) unpaid += g.amt;
+      if(billUnpaid(g)) unpaid += g.left;
       /* 已繳的也要算 —— 以前只數未繳的，所以越標記已繳、自動扣款家數就越少 */
       if(g.auto) autoN++;
       tot += Math.max(0, g.amt);
@@ -2434,6 +2489,7 @@ function cycLabel(cyc){ return String(cyc||'').slice(0,7).replace('-', '/'); }
 function billCard(g, compact){
   var per = compact ? '' : (BILLV.per||''), cls='bill', pill='', i;
   var zero = g.hasOvr && g.amt <= 0, done = autoDone(g);
+  var part = !g.paid && !zero && !done && g.paidSum > 0;      /* 只繳了一部分 */
   /* 這期帳單該來沒來（只看本期；以前的期別不提醒） */
   var miss = !compact && !g.ref && !!missMap()[g.key];
   if(g.paid){ cls+=' paid'; pill='<span class="pill c">已繳</span>'; }
@@ -2442,7 +2498,7 @@ function billCard(g, compact){
   else if(done){ cls+=' paid'; pill='<span class="pill c">已自動扣款</span>'; }
   else if(g.auto){ pill='<span class="pill c">自動扣款</span>'; }
   else if(g.dd<0){ cls+=' due'; pill='<span class="pill a">逾期 '+(-g.dd)+' 天</span>'; }
-  else if(g.dd<=Number(S.cfg.remindDays||3)){ cls+=' due'; pill='<span class="pill a">'+(g.dd===0?'今天到期':'剩 '+g.dd+' 天')+'</span>'; }
+  else if(g.dd<=remindDays()){ cls+=' due'; pill='<span class="pill a">'+(g.dd===0?'今天到期':'剩 '+g.dd+' 天')+'</span>'; }
   else{ pill='<span class="pill b">剩 '+g.dd+' 天</span>'; }
   var open = !compact && !!BILLV.open[g.key];
   if(open) cls += ' open';
@@ -2450,7 +2506,7 @@ function billCard(g, compact){
   /* 總覽的小卡點了開明細表；帳單頁的卡片點了直接在卡片裡展開明細 */
   var act = compact ? 'onclick="billSheet(\''+gk+'\')" title="看這一期的消費明細"'
                     : 'onclick="toggleBillOpen(\''+gk+'\')" title="展開／收起這一期的明細"';
-  var lab = g.paid ? ' 已繳' : (zero ? ' 帳單' : (miss ? ' 應繳（還沒有帳單）' : ' 應繳'+(g.hasOvr?'（帳單）':'（推估）')));
+  var lab = g.paid ? ' 已繳' : (zero ? ' 帳單' : (miss ? ' 應繳（還沒有帳單）' : (part ? ' 還沒繳' : ' 應繳'+(g.hasOvr?'（帳單）':'（推估）'))));
 
   var h = '<div class="'+cls+'">'
     + '<div style="display:flex;align-items:center;gap:8px;cursor:pointer" '+act+'>'
@@ -2462,10 +2518,12 @@ function billCard(g, compact){
     /* 已繳的時候顯示的是「實際繳了多少」，不是應繳。以前兩者共用「應繳」這個標題，
        金額對不上時會讓人以為是算錯（其實是繳款紀錄記在別期或金額不同）。 */
     + '<div><div class="mut2">'+esc(cycLabel(g.cyc))+lab+'</div>'
-    + '<div class="num" style="font-size:21px;font-weight:800">'+(miss ? '—' : money(g.paid?g.paidSum:g.amt))+'</div>'
+    + '<div class="num" style="font-size:21px;font-weight:800">'+(miss ? '—' : money(g.paid?g.paidSum:(part?g.left:g.amt)))+'</div>'
     + (miss ? '<div class="mut2" style="color:var(--amber)">'+md(g.lc)+' 結帳，'+dayDiff(g.lc, today())+' 天了還沒匯入（上期 '+money(missMap()[g.key].prevAmt)+'）</div>' : '')
     + (g.paid && Math.round(g.paidSum) !== Math.round(g.amt)
         ? '<div class="mut2">應繳'+(g.hasOvr?'（帳單）':'（推估）')+' '+money(g.amt)+'</div>' : '')
+    + (part ? '<div class="mut2">應繳（帳單）'+money(g.amt)+'，已繳 '+money(g.paidSum)+'</div>' : '')
+    + (dupPay(g) ? '<div class="mut2" style="color:var(--amber)">這期有 2 筆以上同金額的繳款，可能重複記了：按「取消已繳」再重新標記一次</div>' : '')
     + (g.paid && !(g.paidSum > 0) && g.amt > 0 ? '<div class="mut2" style="color:var(--amber)">繳款紀錄是 0 元</div>' : '')
     + (zero ? '<div class="mut2">帳單 0 元，這期不用繳</div>' : '')
     + '</div>'
@@ -2500,9 +2558,9 @@ function billCard(g, compact){
     var btn='';
     if(g.paid) btn += '<button class="btn sm ghost" onclick="unpayG(\''+gk+'\',\''+pq+'\')">取消已繳</button>';
     else if(done) btn += '<button class="btn sm ghost" onclick="payNowG(\''+gk+'\','+g.amt+',\''+pq+'\')">記錄實際扣款</button>';
-    else if(!zero) btn += '<button class="btn sm" onclick="payNowG(\''+gk+'\','+g.amt+',\''+pq+'\')">標記已繳</button>';
+    else if(!zero) btn += '<button class="btn sm" onclick="payNowG(\''+gk+'\','+g.left+',\''+pq+'\')">標記已繳</button>';
     if(miss) btn += '<button class="btn sm ghost" onclick="missZero(\''+gk+'\')">這期沒有帳單</button>';
-    if(!zero) btn += '<button class="btn sm ghost" onclick="ebillG(\''+gk+'\','+g.amt+',\''+pq+'\')">去繳費 ↗</button>';
+    if(!zero) btn += '<button class="btn sm ghost" onclick="ebillG(\''+gk+'\','+(g.paid?g.amt:g.left)+',\''+pq+'\')">去繳費 ↗</button>';
     if(btn) h += '<div class="brow" style="margin-top:11px">'+btn+'</div>';
     h += '<button class="btn ghost sm" onclick="ovrSheetG(\''+gk+'\',\''+pq+'\')">'
       +  (g.hasOvr ? '帳單金額：'+fmt(g.amt)+'（點此修改）' : '輸入帳單上的實際應繳金額')+'</button>'
@@ -2517,8 +2575,8 @@ function billCard(g, compact){
       +  '<span class="chev">'+(open?'▾':'▸')+'</span></button>';
     if(open) h += billTxHTML(g, ts, tsum);
   }else{
-    h += '<div class="brow" style="margin-top:10px"><button class="btn sm ghost" onclick="ebillG(\''+gk+'\','+g.amt+')">去繳費 ↗</button>'
-      +  (g.paid?'':'<button class="btn sm" onclick="payNowG(\''+gk+'\','+g.amt+')">標記已繳</button>')+'</div>';
+    h += '<div class="brow" style="margin-top:10px"><button class="btn sm ghost" onclick="ebillG(\''+gk+'\','+(g.paid?g.amt:g.left)+')">去繳費 ↗</button>'
+      +  (g.paid?'':'<button class="btn sm" onclick="payNowG(\''+gk+'\','+g.left+')">標記已繳</button>')+'</div>';
   }
   return h+'</div>';
 }
@@ -2560,6 +2618,20 @@ function txKey(t){
      以前會退回用消費日，結果混進帳單期的桶子裡，金額就比帳單多。 */
   if(ANV.byCyc) return String(t.cyc||'').slice(0,7);
   return String(t.d||'').slice(0,7);
+}
+/* 有的銀行帳單標的月份跟結帳月差一個月（例如玉山）：分析頁照帳單標的月份，帳單頁照結帳月，寫清楚免得以為算錯（v3.39） */
+function cycOffNote(){
+  var V={}, seen={}, out=[], i, t, c, k, b, v;
+  for(i=0;i<S.txns.length;i++){
+    t=S.txns[i]; k=stmtKey(t);
+    if(!k || seen[k] || !/^\d{4}-\d{2}-/.test(String(t.bc||'')) || !/^\d{4}-\d{2}/.test(String(t.cyc||''))) continue;
+    seen[k]=1; c=byId(S.cards, t.cid); if(!c || c.deb || !normCode(c.code)) continue;
+    b=bankName(c.code)||c.code; v=ymDiff(ymOf(pd(t.bc)), String(t.cyc).slice(0,7));
+    if(!V[b]) V[b]=0;
+    V[b] += v===0 ? -1 : ((v===1 || v===-1) ? 1 : 0);
+  }
+  for(b in V) if(V.hasOwnProperty(b) && V[b]>0) out.push(b);
+  return out.length ? ' '+esc(out.join('、'))+'的帳單標的月份跟結帳月差一個月：這裡照帳單標的月份，帳單頁照結帳月。' : '';
 }
 function analysisRange(){
   var y=ANV.y, m=ANV.m;
@@ -2886,6 +2958,7 @@ function vAnalysis(){
   h += '</div></div><div class="mut2 anote">'
     +  (ANV.byCyc ? '每筆掛在它所屬的那期帳單，金額應與電子帳單的本期應繳一致。'
                   : '用實際消費日分月。同一期帳單常跨兩個月，所以跟帳單金額不會一樣。')
+    +  (ANV.byCyc ? cycOffNote() : '')
     +  '</div>';
   B.filt = '<section class="sec">'+h+'</section>';
 
@@ -3695,7 +3768,7 @@ function toggleOff(id){
 function vSettings(){
   var cfg=S.cfg, B={};
   B.remind = sec('提醒', '<div class="card">'
-    + '<label>繳款截止前幾天提醒</label><input type="text" inputmode="numeric" value="'+esc(cfg.remindDays)+'" onchange="S.cfg.remindDays=Math.max(0,parseInt(String(this.value).replace(/[^0-9]/g,\'\'),10)||3);save();render()">'
+    + '<label>繳款截止前幾天提醒</label><input type="text" inputmode="numeric" value="'+esc(cfg.remindDays)+'" onchange="var n=parseInt(String(this.value).replace(/[^0-9]/g,\'\'),10);S.cfg.remindDays=isNaN(n)?3:n;save();render()">'
     + '<label>額度使用率警戒（%）</label><input type="text" inputmode="numeric" value="'+esc(cfg.warnPct)+'" onchange="S.cfg.warnPct=Math.max(1,parseInt(String(this.value).replace(/[^0-9]/g,\'\'),10)||80);save();render()">'
     + '<label>調額間隔（月）</label><input type="text" inputmode="numeric" value="'+esc(cfg.adjMonths||3)+'" onchange="S.cfg.adjMonths=Math.max(1,parseInt(String(this.value).replace(/[^0-9]/g,\'\'),10)||3);recalcAdj();save();render()">'
     + '<div class="mut2" style="margin-top:5px">一般銀行間隔 3 個月才能再次申請調額。改這個數字會重算所有卡片的下次可申請日。</div>'
@@ -4039,12 +4112,22 @@ function saveCard(){
 }
 function delCard(id){
   var c=byId(S.cards,id); if(!c) return;
-  var n=0, i;
+  var n=0, i, heir=null, g=groupOfCard(id);
   for(i=0;i<S.txns.length;i++){ if(S.txns[i].cid===id) n++; }
+  /* 繳款是整家銀行繳一次，只是記在其中一張卡上：轉給同一家的另一張（同一份帳單的優先，再來是啟用中的），
+     不然整家的已繳會變回未繳（v3.39） */
+  for(i=0;i<S.cards.length;i++){
+    var x=S.cards[i];
+    if(x.id===id || x.deb || !normCode(c.code) || normCode(x.code)!==normCode(c.code)) continue;
+    if(!heir || (heir.off && !x.off) || (!x.off && g && g.cards.indexOf(x)>=0 && g.cards.indexOf(heir)<0)) heir=x;
+  }
   if(!confirm('刪除「'+c.name+'」？\n這張卡的 '+n+' 筆消費紀錄也會一起刪除，無法復原。')) return;
   var nt=[], np=[];
   for(i=0;i<S.txns.length;i++){ if(S.txns[i].cid!==id) nt.push(S.txns[i]); else tomb(S.txns[i].id); }
-  for(i=0;i<S.pays.length;i++){ if(S.pays[i].cid!==id) np.push(S.pays[i]); else tomb(S.pays[i].id); }
+  for(i=0;i<S.pays.length;i++){
+    if(S.pays[i].cid===id && heir) S.pays[i].cid=heir.id;
+    if(S.pays[i].cid!==id) np.push(S.pays[i]); else tomb(S.pays[i].id);
+  }
   S.txns=nt; S.pays=np;
   var nc=[]; for(i=0;i<S.cards.length;i++){ if(S.cards[i].id!==id) nc.push(S.cards[i]); }
   S.cards=nc;
@@ -4079,6 +4162,11 @@ function saveLimit(){
   var nv=Math.round(numVal('l_new', 0) * 10000);
   if(!c.log) c.log=[];
   c.log.push({d:$('l_d').value||ds(today()), from:Number(c.limit)||0, to:nv, n:$('l_n').value.trim()});
+  /* 同一家銀行共用額度：一起改，不然調降時總額度會取到別張卡的舊數字（v3.39；帳單匯入也是整家一起寫） */
+  for(var i=0;i<S.cards.length;i++){
+    var x=S.cards[i];
+    if(!c.deb && !x.deb && normCode(c.code) && normCode(x.code)===normCode(c.code)) x.limit = nv;
+  }
   c.limit = nv;
   c.adjNext = $('l_next').value;
   save(); closeSheet(); render(); toast('額度已更新');
@@ -4341,6 +4429,7 @@ function ovrSheet(cid){
 }
 function saveOvr(){
   var c=byId(S.cards,$('o_cid').value); if(!c) return;
+  if(!hasNum('o_a')){ toast('請填金額；真的不用繳請填 0'); return; }
   if(!S.ovr) S.ovr={};
   S.ovr[ovrKey(c)] = numVal('o_a', 0);
   save(); closeSheet(); render(); toast('已記錄帳單金額');
@@ -4356,10 +4445,10 @@ function payNowG(gkey, amt, per){
   if(g.hasOvr && g.amt <= 0){ toast('這期帳單是 0 元，不用標記已繳'); return; }
   /* 這一期已經有繳款紀錄了就別再記一筆（重複是以前的老問題） */
   var had = paidOfG(g);
-  if(had && !confirm('這一期（'+cycLabel(g.cyc)+'）已經記過一筆 '+fmt(had.a)
+  if(had && g.paid && !confirm('這一期（'+cycLabel(g.cyc)+'）已經記過一筆 '+fmt(had.a)
       +' 的繳款了（'+had.d+'）。\n\n還要再記一筆嗎？')) return;
   /* 帳單還沒匯入時，推估金額常常是 0（明細跟著帳單一起來）：不預填，請照實際繳的填 */
-  var pre = g.amt > 0 ? String(Math.round(g.amt)) : '';
+  var pre = g.amt > 0 ? String(Math.round(g.left || g.amt)) : '';
   openSheet('<h3>標記已繳</h3><div class="mut2">'+esc(g.label)
     + (g.cards.length>1?' · '+g.cards.length+' 張合併帳單':'')+' · '+esc(cycLabel(g.cyc))+' 期 · 截止 '+ds(g.dueDate)+'</div>'
     + '<input type="hidden" id="p_g" value="'+esc(gkey)+'"><input type="hidden" id="p_per" value="'+esc(per||'')+'">'
@@ -4368,7 +4457,7 @@ function payNowG(gkey, amt, per){
         + (g.amt > 0 ? '金額是用明細推估的' : '還不知道金額')+'；請填實際繳的金額。</div>')
     + '<div class="g2"><div><label>繳款日期</label><input id="p_d" type="date" value="'+ds(today())+'"></div>'
     + '<div><label>備註</label><input id="p_n" placeholder="選填"></div></div>'
-    + '<div class="mut2" style="margin-top:8px">只繳最低應繳的話，填實際金額就好。</div>'
+    + '<div class="mut2" style="margin-top:8px">只繳最低應繳的話，填實際金額就好，剩下的會留在待繳。</div>'
     + '<button class="btn" onclick="savePayG()">確認</button>');
 }
 function savePayG(){
@@ -4503,6 +4592,7 @@ function ovrSheetG(gkey, per){
 }
 function saveOvrG(){
   var g=gByKey($('o_g').value, perRef($('o_per') ? $('o_per').value : '')); if(!g) return;
+  if(!hasNum('o_a')){ toast('請填金額；真的不用繳請填 0'); return; }
   if(!S.ovr) S.ovr={};
   S.ovr[ovrKeyG(g)] = numVal('o_a', 0);
   save(); closeSheet(); render(); toast('已記錄帳單金額');
@@ -4618,7 +4708,7 @@ function rowCp(label, val, tag){
 }
 function ebillCard(cid){
   var g=groupOfCard(cid);
-  if(g) ebillG(g.key, g.amt); else toast('找不到帳單群組');
+  if(g) ebillG(g.key, g.paid ? g.amt : g.left); else toast('找不到帳單群組');
 }
 function ebill(cid, amt){
   var c=byId(S.cards,cid); if(!c) return;
@@ -4683,11 +4773,25 @@ function doImport(){
     if(!o.cards) throw new Error('格式不對');
     if(syncOn() && !confirm('自動同步開著：匯入後雲端也會改成跟這份備份一樣，備份裡沒有的會從雲端刪掉。確定？')) return;
     S.cards=o.cards||[]; S.txns=o.txns||[]; S.pays=o.pays||[];
+    /* 應繳金額、點數、匯入紀錄也一起還原；很舊的備份沒有這幾項，就留著現在的（v3.39） */
+    if(o.ovr && typeof o.ovr==='object') S.ovr=o.ovr;
+    if(Object.prototype.toString.call(o.points)==='[object Array]') S.points=o.points;
+    if(Object.prototype.toString.call(o.runs)==='[object Array]') S.runs=o.runs;
+    /* 刪掉的東西雲端留有刪除紀錄，直接送回去會被擋掉：下次同步請雲端把這份備份裡的解除（Code.gs v3.28） */
+    if(syncable()) S.sync.revive = reviveIds();
     if(Object.prototype.toString.call(o.catRules)==='[object Array]'){ S.catRules=o.catRules; rulesChanged(); }
     if(o.cfg){ for(var k in o.cfg){ if(o.cfg.hasOwnProperty(k) && k!=='api' && k!=='key') S.cfg[k]=o.cfg[k]; } }
     var gm=stripGmail();
     save(); closeSheet(); go('ov'); toast('匯入完成'+(gm?'（略過 '+gm+' 筆 Gmail 通知記帳）':''));
   }catch(e){ toast('讀不懂這段 JSON'); }
+}
+/* 備份裡有、上次同步時雲端沒有的 id（可能是刪掉的）。還沒同步過就全部列 */
+function reviveIds(){
+  var B=S.sync && S.sync.base, o=[], i;
+  for(i=0;i<S.cards.length;i++) if(!B || B.c[S.cards[i].id]===undefined) o.push(S.cards[i].id);
+  for(i=0;i<S.txns.length;i++) if(!B || B.t[S.txns[i].id]===undefined) o.push(S.txns[i].id);
+  for(i=0;i<S.pays.length;i++) if(!B || B.p[S.pays[i].id]===undefined) o.push(S.pays[i].id);
+  return o.length ? o : undefined;
 }
 function wipe(){
   /* 有設雲端：只清這台，雲端不動，接著重新下載（當成「這台重來」）。
@@ -4891,10 +4995,23 @@ function cardForSync(c){
   if(S.cfg.acctLocal){ for(i=0;i<SENS_KEYS.length;i++) delete o[SENS_KEYS[i]]; }
   return o;
 }
+/* 每筆明細各欄位的指紋：同步時才知道改的是哪一欄，只送那一欄，另一台改的其他欄位才不會被蓋掉（v3.39） */
+function txEditable(t){ return String(t.src||'').indexOf('pdf:')===0 ? ['c','n','inst'] : ['c','n','inst','cid','d','m','a']; }
+function txSig(t){
+  var F=txEditable(t), o=[], i;
+  for(i=0;i<F.length;i++) o.push(hstr(String(t[F[i]]==null ? '' : t[F[i]])));
+  return o.join(',');
+}
+function txChanged(t, old){
+  var F=txEditable(t), a=String(old||'').split(','), b=txSig(t).split(','), o=[], i;
+  if(a.length!==b.length) return [];
+  for(i=0;i<F.length;i++) if(a[i]!==b[i]) o.push(F[i]);
+  return o;
+}
 function snapBase(){
-  var b = {c:{}, t:{}, p:{}, o:{}}, i, k, ov = S.ovr || {};
+  var b = {c:{}, t:{}, p:{}, o:{}, f:{}}, i, k, ov = S.ovr || {};
   for(i=0;i<S.cards.length;i++) b.c[S.cards[i].id] = stableStr(cardForSync(S.cards[i]));
-  for(i=0;i<S.txns.length;i++) b.t[S.txns[i].id] = hstr(stableStr(S.txns[i]));
+  for(i=0;i<S.txns.length;i++){ b.t[S.txns[i].id] = hstr(stableStr(S.txns[i])); b.f[S.txns[i].id] = txSig(S.txns[i]); }
   for(i=0;i<S.pays.length;i++) b.p[S.pays[i].id] = hstr(stableStr(S.pays[i]));
   for(k in ov){ if(ov.hasOwnProperty(k)) b.o[k] = Number(ov[k]) || 0; }
   return b;
@@ -4923,6 +5040,12 @@ function syncDiff(){
   }
   for(k in B.c){ if(B.c.hasOwnProperty(k) && !seen[k]){ up.del.push(k); up.n++; } }
   up.n += diffList(S.txns, B.t, up.txns, up.del);
+  for(i=0;i<up.txns.length;i++){
+    c = up.txns[i]; any = (B.t[c.id] !== undefined && B.f) ? txChanged(c, B.f[c.id]) : [];
+    if(!any.length) continue;                    /* 新增的、舊版留下的基準：整筆送 */
+    set = {}; for(k in c){ if(c.hasOwnProperty(k)) set[k] = c[k]; }
+    set._f = any; up.txns[i] = set;
+  }
   up.n += diffList(S.pays, B.p, up.pays, up.del);
   for(k in ov){ if(ov.hasOwnProperty(k) && B.o[k] !== (Number(ov[k]) || 0)){ up.ovrSet[k] = Number(ov[k]) || 0; up.n++; } }
   for(k in B.o){ if(B.o.hasOwnProperty(k) && !ov.hasOwnProperty(k)){ up.ovrDel.push(k); up.n++; } }
@@ -4956,7 +5079,8 @@ function syncSend(up, manual){
   SYNC.busy = true; SYNC.checked = nowMs(); syncMark('busy');
   var sent = snapBase();
   if(manual) toast('同步中…');
-  gasPost({action:'sync', rev:S.sync.rev, up:{cards:up.cards, cardPatch:up.cardPatch, txns:up.txns,
+  var rv = S.sync.revive;
+  gasPost({action:'sync', rev:S.sync.rev, up:{revive:rv, cards:up.cards, cardPatch:up.cardPatch, txns:up.txns,
            pays:up.pays, ovrSet:up.ovrSet, ovrDel:up.ovrDel, del:up.del}}, function(j){
     SYNC.busy = false;
     if(!j.ok){ syncFail(j.err, manual); return; }
@@ -4964,6 +5088,7 @@ function syncSend(up, manual){
     if(j.data) syncAdopt(j.data, sent);
     else S.sync.base = sent;                    /* 雲端本來就跟這台一樣，送的也都照收 */
     S.sync.rev = j.rev; S.sync.at = Date.now();
+    if(S.sync.revive === rv) delete S.sync.revive;      /* 送的途中又匯入一次的話，新的那份留著 */
     syncSave();
     syncDone(manual, up.n, false);
     if(j.data) syncRender();
@@ -4992,7 +5117,7 @@ function syncFirst(manual){
     for(i=0;i<ex.txns.length;i++) delete b.t[ex.txns[i].id];
     for(i=0;i<ex.pays.length;i++) delete b.p[ex.pays[i].id];
     for(k in ex.ovr){ if(ex.ovr.hasOwnProperty(k)) delete b.o[k]; }
-    S.sync = {rev:j.rev, base:b, at:Date.now()};
+    S.sync = {rev:j.rev, base:b, at:Date.now(), revive:S.sync && S.sync.revive};
     syncSave();
     syncDone(false, 0, false);
     syncRender();
@@ -5100,6 +5225,7 @@ function syncAdopt(D, sent){
     b.c[id] = stableStr(bo);
   }
   markDirty(b.t, cur.t, sent.t, '!');
+  for(k in cur.t){ if(cur.t.hasOwnProperty(k) && cur.t[k] !== sent.t[k]) b.f[k] = sent.f[k]; }      /* 送出後又改的：跟送出時比 */
   markDirty(b.p, cur.p, sent.p, '!');
   for(k in cur.o){ if(cur.o.hasOwnProperty(k) && cur.o[k] !== sent.o[k]){ if(sent.o[k] === undefined) delete b.o[k]; else b.o[k] = '!'; } }
   for(k in sent.o){ if(sent.o.hasOwnProperty(k) && cur.o[k] === undefined) b.o[k] = '!'; }
